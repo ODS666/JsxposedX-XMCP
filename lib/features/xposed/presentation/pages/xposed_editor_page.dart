@@ -16,7 +16,7 @@ import 'package:JsxposedX/features/xposed/presentation/providers/xposed_action_p
 import 'package:JsxposedX/features/xposed/presentation/providers/xposed_query_provider.dart';
 import 'package:JsxposedX/features/xposed/presentation/providers/logcat_provider.dart';
 import 'package:JsxposedX/core/providers/pinia_provider.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:JsxposedX/features/xposed/presentation/widgets/editor_tab_button.dart';
 import 'package:JsxposedX/features/xposed/presentation/widgets/logcat_panel_view.dart';
 import 'package:file_picker/file_picker.dart';

@@ -2,9 +2,7 @@ import 'package:JsxposedX/common/pages/toast.dart';
 import 'package:JsxposedX/common/widgets/loading.dart';
 import 'package:JsxposedX/common/widgets/ref_error.dart';
 import 'package:JsxposedX/core/extensions/context_extensions.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/runtime/ai_chat_runtime_provider.dart';
 import 'package:JsxposedX/features/apk_analysis/presentation/providers/apk_analysis_query_provider.dart';
-import 'package:JsxposedX/features/apk_analysis/presentation/widgets/apk_class_map_tab.dart';
 import 'package:JsxposedX/features/apk_analysis/presentation/widgets/dex_code_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -80,16 +78,6 @@ class ApkClassViewPage extends HookConsumerWidget {
                 )
               else
                 const SizedBox.shrink(),
-              // Map tab (index 2) - 仅在用户点击后才加载
-              if (visitedTabs.value.contains(2))
-                ApkClassMapTab(
-                  sessionId: sid,
-                  dexPaths: dexPaths,
-                  className: className,
-                  packageName: packageName ?? '',
-                )
-              else
-                const SizedBox.shrink(),
             ],
           ),
         ),
@@ -118,7 +106,6 @@ class _TabHeader extends StatelessWidget {
           selected: index == 1,
           onTap: () => onChanged(1),
         ),
-        _TabItem(label: 'Map', selected: index == 2, onTap: () => onChanged(2)),
       ],
     );
   }
@@ -186,22 +173,6 @@ class _ClassActionsBar extends HookConsumerWidget {
 
   String get _shortName =>
       className.contains('.') ? className.split('.').last : className;
-
-  void _sendToAi(BuildContext context, WidgetRef ref) {
-    final pkg = packageName;
-    if (pkg == null || pkg.isEmpty) {
-      ToastMessage.show(context.l10n.apkNoAiSession);
-      return;
-    }
-    final isSmali = currentTab == 0;
-    final prompt = isSmali
-        ? context.l10n.apkAnalyzeSmaliPrompt(className)
-        : context.l10n.apkAnalyzeJavaPrompt(className);
-    ref
-        .read(aiChatRuntimeProvider(packageName: pkg).notifier)
-        .send(prompt);
-    ToastMessage.show(context.l10n.apkSentToAi(_shortName));
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -320,12 +291,7 @@ class _JavaTab extends HookConsumerWidget {
     }, [codeAsync.isLoading]);
 
     return codeAsync.when(
-      data: (code) => _CodeView(
-        code: code,
-        language: 'java',
-        packageName: packageName,
-        className: className,
-      ),
+      data: (code) => _CodeView(code: code, language: 'java'),
       error: (e, _) => RefError(
         onRetry: () => ref.invalidate(
           decompileClassProvider(
@@ -373,12 +339,7 @@ class _SmaliTab extends HookConsumerWidget {
     }, [codeAsync.isLoading]);
 
     return codeAsync.when(
-      data: (code) => _CodeView(
-        code: code,
-        language: 'smali',
-        packageName: packageName,
-        className: className,
-      ),
+      data: (code) => _CodeView(code: code, language: 'smali'),
       error: (e, _) => RefError(
         onRetry: () => ref.invalidate(
           getClassSmaliProvider(
@@ -396,39 +357,14 @@ class _SmaliTab extends HookConsumerWidget {
 class _CodeView extends HookConsumerWidget {
   final String code;
   final String language;
-  final String? packageName;
-  final String? className;
 
-  const _CodeView({
-    required this.code,
-    required this.language,
-    this.packageName,
-    this.className,
-  });
+  const _CodeView({required this.code, required this.language});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pkg = packageName;
-    final cls = className;
     return DexCodeViewer(
       code: code,
       language: language,
-      onSendToAi: pkg != null && pkg.isNotEmpty
-          ? (selectedText) {
-              final langLabel = language == 'smali' ? 'Smali' : 'Java';
-              final prompt = cls != null && cls.isNotEmpty
-                  ? context.l10n.apkAnalyzeSelectedCode(
-                      cls,
-                      langLabel,
-                      selectedText,
-                    )
-                  : selectedText;
-              ref
-                  .read(aiChatRuntimeProvider(packageName: pkg).notifier)
-                  .send(prompt);
-              ToastMessage.show(context.l10n.apkSentToAi(cls ?? ''));
-            }
-          : null,
     );
   }
 }

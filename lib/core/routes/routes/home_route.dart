@@ -1,9 +1,6 @@
 import 'package:JsxposedX/common/pages/splash_page.dart';
 import 'package:JsxposedX/core/models/app_info.dart';
-import 'package:JsxposedX/features/ai/presentation/pages/ai_reverse_page.dart';
-import 'package:JsxposedX/features/ai/presentation/pages/file_viewer_page.dart';
 import 'package:JsxposedX/features/home/presentation/pages/desktop_home_page.dart';
-import 'package:JsxposedX/features/home/presentation/pages/tabs/repository_tab/pages/script_detail_page.dart';
 import 'package:JsxposedX/features/so_analysis/presentation/pages/so_analysis_page.dart';
 import 'package:JsxposedX/features/home/presentation/pages/home_page.dart';
 import 'package:JsxposedX/features/project/presentation/pages/crypto/crypto_audit_js_editor_page.dart';
@@ -12,7 +9,6 @@ import 'package:JsxposedX/features/frida/presentation/pages/frida_api_manual_pag
 import 'package:JsxposedX/features/frida/presentation/pages/frida_editor_page.dart';
 import 'package:JsxposedX/features/frida/presentation/pages/frida_project_page.dart';
 import 'package:JsxposedX/features/project/presentation/pages/quick_functions_page.dart';
-import 'package:JsxposedX/features/xposed/presentation/pages/ai_api_manual_page.dart';
 import 'package:JsxposedX/features/xposed/presentation/pages/api_manual_page.dart';
 import 'package:JsxposedX/features/xposed/presentation/pages/xposed_editor_page.dart';
 import 'package:JsxposedX/features/xposed/presentation/pages/xposed_project_page.dart';
@@ -20,6 +16,9 @@ import 'package:JsxposedX/features/xposed/presentation/pages/xposed_visual_edito
 import 'package:go_router/go_router.dart';
 
 /// 主要功能路由
+///
+/// 剥离后删掉了：AI 逆向页（aiReverse）、AI API 手册（aiApiManual）、
+/// 脚本详情（社区仓库）、文件查看器（仅 AI 场景使用）。
 class HomeRoute {
   HomeRoute._();
 
@@ -33,15 +32,11 @@ class HomeRoute {
   static const xposedVisualEditor = '/xposedVisualEditor/:packageName';
   static const fridaProject = '/fridaProject/:packageName';
   static const fridaEditor = '/fridaEditor/:packageName';
-  static const aiReverse = '/aiReverse/:packageName';
   static const cryptoAuditLog = '/cryptoAuditLog/:packageName';
   static const cryptoAuditJsEditor = '/cryptoAuditJsEditor/:packageName';
   static const apiManual = '/apiManual';
-  static const aiApiManual = '/aiApiManual/:apiType';
   static const fridaApiManual = '/fridaApiManual';
   static const soAnalysis = '/soAnalysis/:packageName';
-  static const scriptDetail = '/scriptDetail/:id';
-  static const fileViewer = '/fileViewer';
   static const login = 'login';
 
   static String toQuickFunctions({required AppInfo app}) => '/quickFunctions';
@@ -61,9 +56,6 @@ class HomeRoute {
   static String toFridaEditor({required String packageName}) =>
       '/fridaEditor/$packageName';
 
-  static String toAiReverse({required String packageName}) =>
-      '/aiReverse/$packageName';
-
   static String toCryptoAuditLog({required String packageName}) =>
       '/cryptoAuditLog/$packageName';
 
@@ -72,10 +64,6 @@ class HomeRoute {
 
   static String toSoAnalysis({required String packageName}) =>
       '/soAnalysis/$packageName';
-
-  static String toScriptDetail({required int id}) => '/scriptDetail/$id';
-
-  static String toFileViewer({required String path}) => '/fileViewer';
 }
 
 List<GoRoute> homeRoutes = [
@@ -137,13 +125,6 @@ List<GoRoute> homeRoutes = [
     },
   ),
   GoRoute(
-    path: HomeRoute.aiReverse,
-    builder: (context, state) {
-      final packageName = state.pathParameters["packageName"]!;
-      return AiReversePage(packageName: packageName);
-    },
-  ),
-  GoRoute(
     path: HomeRoute.cryptoAuditLog,
     builder: (context, state) {
       final packageName = state.pathParameters["packageName"]!;
@@ -162,13 +143,6 @@ List<GoRoute> homeRoutes = [
     builder: (context, state) => const ApiManualPage(),
   ),
   GoRoute(
-    path: HomeRoute.aiApiManual,
-    builder: (context, state) {
-      final apiType = state.pathParameters['apiType'] ?? 'xposed';
-      return AiApiManualPage(initialApiType: apiType);
-    },
-  ),
-  GoRoute(
     path: HomeRoute.fridaApiManual,
     builder: (context, state) => const FridaApiManualPage(),
   ),
@@ -182,26 +156,6 @@ List<GoRoute> homeRoutes = [
         soPath: extra['soPath']!,
         packageName: packageName,
       );
-    },
-  ),
-  GoRoute(
-    path: HomeRoute.scriptDetail,
-    builder: (context, state) {
-      final id = state.pathParameters["id"]!;
-      return ScriptDetailPage(id: int.tryParse(id) ?? -1);
-    },
-  ),
-  GoRoute(
-    path: HomeRoute.fileViewer,
-    builder: (context, state) {
-      final extra = state.extra;
-      if (extra is Map) {
-        return FileViewerPage(
-          path: extra['path'] as String? ?? '',
-          title: extra['title'] as String?,
-        );
-      }
-      return FileViewerPage(path: extra as String? ?? '');
     },
   ),
 ];

@@ -10,8 +10,6 @@ import com.jsxposed.x.core.bridge.zygisk_frida_native.ZygiskFridaNativeImpl
 import com.jsxposed.x.core.bridge.status_management_native.StatusManagementNative
 import com.jsxposed.x.core.bridge.status_management_native.StatusManagementNativeImpl
 import com.jsxposed.x.core.bridge.app_native.AppNativeImpl
-import com.jsxposed.x.core.bridge.memory_tool_native.MemoryToolNative
-import com.jsxposed.x.core.bridge.memory_tool_native.MemoryToolNativeImpl
 import com.jsxposed.x.core.bridge.pinia_native.PiniaNative
 import com.jsxposed.x.core.bridge.project_native.ProjectNative
 import com.jsxposed.x.core.bridge.project_native.ProjectNativeImpl
@@ -29,7 +27,6 @@ object NativeProvider {
     private var projectNativeImpl: ProjectNativeImpl? = null
     private var apkAnalysisImpl: ApkAnalysisNativeImpl? = null
     private var soAnalysisImpl: SoAnalysisNativeImpl? = null
-    private var memoryToolImpl: MemoryToolNativeImpl? = null
 
     fun registerAll(context: android.content.Context, messenger: BinaryMessenger) {
         PiniaNative.setUp(messenger, PiniaNativeImpl(context))
@@ -42,19 +39,15 @@ object NativeProvider {
         ProjectNative.setUp(messenger, projectNativeImpl)
         soAnalysisImpl?.cleanup()
         apkAnalysisImpl?.cleanup()
-        memoryToolImpl?.cleanup()
         val nextApkAnalysisImpl = ApkAnalysisNativeImpl(context)
         val nextSoAnalysisImpl = SoAnalysisNativeImpl(
             context,
             nextApkAnalysisImpl.sharedSession,
         )
-        val nextMemoryToolImpl = MemoryToolNativeImpl(context)
         apkAnalysisImpl = nextApkAnalysisImpl
         soAnalysisImpl = nextSoAnalysisImpl
-        memoryToolImpl = nextMemoryToolImpl
         ApkAnalysisNative.setUp(messenger, nextApkAnalysisImpl)
         SoAnalysisNative.setUp(messenger, nextSoAnalysisImpl)
-        MemoryToolNative.setUp(messenger, nextMemoryToolImpl)
         LSPosedNative.setUp(messenger, LSPosedNativeImpl(context))
         ZygiskFridaNative.setUp(messenger, ZygiskFridaNativeImpl(context))
         OverlayFilePickerNative.register(context, messenger)
@@ -71,7 +64,5 @@ object NativeProvider {
         soAnalysisImpl = null
         apkAnalysisImpl?.cleanup()
         apkAnalysisImpl = null
-        memoryToolImpl?.cleanup()
-        memoryToolImpl = null
     }
 }

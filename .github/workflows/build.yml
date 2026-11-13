@@ -148,6 +148,11 @@ jobs:
       - name: Pigeon codegen
         run: ./.buildScript/pigen_watch.sh --once
 
+      # drift（ScriptLogDatabase）与 riverpod（script_log_providers）需要生成 .g.dart。
+      # 仓库里已提交生成物，但剥离功能后 schema 变了，必须重跑一次。
+      - name: Build runner (drift + riverpod)
+        run: dart run build_runner build --delete-conflicting-outputs
+
       # 校验包名确实改成了目标值——改错这一步会立刻炸，不用等装到手机上才发现
       - name: Verify applicationId
         run: |

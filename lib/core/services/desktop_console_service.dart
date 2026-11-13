@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:JsxposedX/core/services/script_run_service.dart';
 import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
-import 'package:JsxposedX/features/ai/domain/repositories/script_log_repository.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_repository.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:JsxposedX/features/xposed/presentation/providers/logcat_provider.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 

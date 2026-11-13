@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:JsxposedX/core/transport/jsxposed_protocol.dart';
 import 'package:JsxposedX/core/utils/path_utils.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:JsxposedX/features/frida/presentation/providers/frida_action_provider.dart';
 import 'package:JsxposedX/features/xposed/presentation/providers/logcat_provider.dart';
 import 'package:JsxposedX/generated/app.g.dart';

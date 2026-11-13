@@ -12,7 +12,7 @@ import 'package:JsxposedX/core/services/script_run_service.dart';
 import 'package:JsxposedX/features/home/presentation/pages/desktop_app.dart';
 import 'package:JsxposedX/features/overlay_window/presentation/pages/overlay_sub_app.dart';
 import 'package:JsxposedX/features/overlay_window/presentation/providers/overlay_window_action_provider.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';

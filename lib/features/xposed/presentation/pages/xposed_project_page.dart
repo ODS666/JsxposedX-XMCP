@@ -9,7 +9,7 @@ import 'package:JsxposedX/core/routes/routes/home_route.dart';
 import 'package:JsxposedX/core/utils/file_picker_util.dart';
 import 'package:JsxposedX/core/utils/path_utils.dart';
 import 'package:JsxposedX/features/xposed/presentation/providers/xposed_action_provider.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:JsxposedX/core/providers/pinia_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:JsxposedX/features/xposed/presentation/providers/xposed_query_provider.dart';

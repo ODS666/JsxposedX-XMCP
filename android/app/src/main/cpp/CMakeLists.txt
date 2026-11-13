@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.22.1)
 project(so_analysis)
 
 include(FetchContent)
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_keystone_python3.cmake)
 
 set(CAPSTONE_ARCHITECTURE_DEFAULT OFF)
 set(CAPSTONE_ARM_SUPPORT ON)
@@ -30,33 +29,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(capstone)
 
-find_package(Python3 COMPONENTS Interpreter)
-
-set(KEYSTONE_BUILD_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
-set(BUILD_LIBS_ONLY ON CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(LLVM_TARGETS_TO_BUILD "ARM;AArch64" CACHE STRING "" FORCE)
-if(Python3_Interpreter_FOUND)
-    set(PYTHON_EXECUTABLE "${Python3_EXECUTABLE}" CACHE FILEPATH "" FORCE)
-endif()
-
-FetchContent_Declare(
-    keystone
-    GIT_REPOSITORY https://github.com/keystone-engine/keystone.git
-    GIT_TAG        0.9.2
-    GIT_SHALLOW    TRUE
-)
-
-FetchContent_GetProperties(keystone)
-if(NOT keystone_POPULATED)
-    FetchContent_Populate(keystone)
-    patch_keystone_python3(${keystone_SOURCE_DIR})
-    add_subdirectory(${keystone_SOURCE_DIR} ${keystone_BINARY_DIR} EXCLUDE_FROM_ALL)
-endif()
-
 set(LIEF_PREBUILT_DIR ${CMAKE_SOURCE_DIR}/../jniLibs/lief/${ANDROID_ABI})
 set(LIEF_LIB ${LIEF_PREBUILT_DIR}/libLIEF.a)
 
+# 只保留 so_analysis（SO 文件解析）。
+# memory_tool（内存扫描/指针链/断点，即「GG 修改器」同类能力）已从 App 剥离，
+# 它的 12 个 .cpp 与 keystone 依赖一并移除，构建更快、包体更小。
 if(EXISTS ${LIEF_LIB})
     add_library(LIEF STATIC IMPORTED)
     set_target_properties(LIEF PROPERTIES
@@ -68,28 +46,9 @@ if(EXISTS ${LIEF_LIB})
         so_analysis_jni.cpp
     )
 
-    add_library(memory_tool SHARED
-        memory_tool_breakpoint.cpp
-        memory_tool_jni.cpp
-        memory_tool_engine.cpp
-        memory_tool_instruction.cpp
-        memory_tool_protocol.cpp
-        memory_tool_reader.cpp
-        memory_tool_regions.cpp
-        memory_tool_scanner.cpp
-        memory_tool_session.cpp
-        memory_tool_utils.cpp
-        memory_tool_value.cpp
-    )
-
     target_include_directories(so_analysis PRIVATE
         ${CMAKE_SOURCE_DIR}/../jniLibs/lief/include
         ${capstone_SOURCE_DIR}/include
-    )
-
-    target_include_directories(memory_tool PRIVATE
-        ${capstone_SOURCE_DIR}/include
-        ${keystone_SOURCE_DIR}/include
     )
 
     target_link_libraries(so_analysis
@@ -100,20 +59,11 @@ if(EXISTS ${LIEF_LIB})
         z
     )
 
-    target_link_libraries(memory_tool
-        keystone
-        capstone
-        android
-        log
+    target_compile_options(so_analysis PRIVATE
+        -fexceptions
+        -frtti
+        -std=c++17
     )
-
-    foreach(native_target so_analysis memory_tool)
-        target_compile_options(${native_target} PRIVATE
-            -fexceptions
-            -frtti
-            -std=c++17
-        )
-    endforeach()
 else()
-    message(STATUS "LIEF not found for ${ANDROID_ABI}, skipping so_analysis and memory_tool")
+    message(STATUS "LIEF not found for ${ANDROID_ABI}, skipping so_analysis")
 endif()

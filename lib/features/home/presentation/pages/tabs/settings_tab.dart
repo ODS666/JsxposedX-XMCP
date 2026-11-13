@@ -8,7 +8,6 @@ import 'package:JsxposedX/core/providers/status_management_provider.dart';
 import 'package:JsxposedX/core/providers/theme_provider.dart';
 import 'package:JsxposedX/core/utils/procedure_utils.dart';
 import 'package:JsxposedX/core/utils/url_helper.dart';
-import 'package:JsxposedX/features/ai/presentation/pages/ai_config_page.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/settings_community_card.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/settings_section.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/settings_tile.dart';
@@ -128,18 +127,6 @@ class SettingsTab extends HookConsumerWidget {
                 onTap: () => ThemeColorPicker.show(context),
               ),
               const SettingsDivider(),
-              SettingsTile(
-                icon: Icons.smart_toy_rounded,
-                title: context.l10n.aiConfig,
-                onTap: () {
-                  final isHook = ref.read(isHookProvider).value ?? false;
-                  if (!isHook) {
-                    ToastMessage.show(context.l10n.pleaseActivateXposed);
-                    return;
-                  }
-                  AiConfigPage.show(context);
-                },
-              ),
             ],
           ),
         ),

@@ -48,23 +48,6 @@ class ProjectMenuSheet extends HookConsumerWidget {
         },
       ),
       _MenuData(
-        icon: Icons.auto_awesome_rounded,
-        label: context.l10n.aiReverse,
-        color: Colors.deepPurpleAccent,
-        onTap: () {
-          final isHook = ref.read(isHookProvider).value ?? false;
-          if (!isHook) {
-            ToastMessage.show(context.l10n.pleaseActivateXposed);
-            return;
-          }
-          // if (!hasAi) {
-          //   ToastMessage.show(context.l10n.aiNotActivated);
-          //   return;
-          // }
-          context.push(HomeRoute.toAiReverse(packageName: app.packageName));
-        },
-      ),
-      _MenuData(
         icon: Icons.terminal_rounded,
         label: context.l10n.xposedProject,
         color: Colors.indigo,

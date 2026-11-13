@@ -1,4 +1,0 @@
-enum MemoryToolEntryKind {
-  value,
-  instruction,
-}

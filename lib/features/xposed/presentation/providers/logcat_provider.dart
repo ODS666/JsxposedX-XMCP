@@ -7,8 +7,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
 import 'package:JsxposedX/core/transport/jsxposed_protocol.dart';
-import 'package:JsxposedX/features/ai/domain/repositories/script_log_repository.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/system/ai_system_providers.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_repository.dart';
+import 'package:JsxposedX/core/services/script_log/script_log_providers.dart';
 import 'package:JsxposedX/features/xposed/domain/services/jxconsole_log_protocol.dart';
 
 part 'logcat_provider.g.dart';

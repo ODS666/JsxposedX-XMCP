@@ -6,7 +6,6 @@ import 'package:JsxposedX/core/extensions/context_extensions.dart';
 import 'package:JsxposedX/core/providers/status_management_provider.dart';
 import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
 import 'package:JsxposedX/core/utils/url_helper.dart';
-import 'package:JsxposedX/features/ai/presentation/providers/runtime/ai_chat_runtime_provider.dart';
 import 'package:JsxposedX/features/frida/presentation/providers/frida_query_provider.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/activation_card.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/info_card.dart';
@@ -24,7 +23,6 @@ class HomeTab extends HookConsumerWidget {
     final isRootAsync = ref.watch(isRootProvider);
     final isHookAsync = ref.watch(isHookProvider);
     final isFridaAsync = ref.watch(isFridaProvider);
-    final aiStatusAsync = ref.watch(aiChatRuntimeStatusProvider);
     final isZygiskModuleInstalledAsync = ref.watch(
       isZygiskModuleInstalledProvider,
     );
@@ -53,15 +51,7 @@ class HomeTab extends HookConsumerWidget {
           padding: EdgeInsets.fromLTRB(0, 8.h, 0, 24.h),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              _titleArea(context, hasAi: aiStatusAsync.value ?? false),
-              SizedBox(height: 8.h),
-              aiStatusAsync.when(
-                data: (isOnline) =>
-                    ActivationCard.ai(isActivated: isOnline, title: 'AI'),
-                error: (e, s) =>
-                    ActivationCard.ai(isActivated: false, title: 'AI'),
-                loading: () => const Loading(),
-              ),
+              _titleArea(context),
               SizedBox(height: 8.h),
               isRootAsync.when(
                 data: (isRoot) =>
@@ -158,7 +148,7 @@ class HomeTab extends HookConsumerWidget {
     );
   }
 
-  Widget _titleArea(BuildContext context, {bool hasAi = false}) {
+  Widget _titleArea(BuildContext context) {
     return Padding(
       padding: EdgeInsets.fromLTRB(10.w, 8.h, 10.w, 12.h),
       child: Row(
@@ -166,12 +156,10 @@ class HomeTab extends HookConsumerWidget {
         children: [
           ShaderMask(
             shaderCallback: (bounds) => LinearGradient(
-              colors: hasAi
-                  ? [Color(0xFF70D7F9), Color(0xFFAD98FF), Color(0xFFFFB385)]
-                  : [
-                      context.colorScheme.primary,
-                      context.colorScheme.secondary,
-                    ],
+              colors: [
+                context.colorScheme.primary,
+                context.colorScheme.secondary,
+              ],
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
             ).createShader(bounds),
