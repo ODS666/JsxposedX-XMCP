@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:JsxposedX/common/pages/toast.dart';
@@ -28,6 +29,8 @@ class McpGuidePage extends HookConsumerWidget {
     final selectedIp = useState<String?>(null);
     final token = useState<String?>('');
     final showToken = useState(false);
+    // 内网穿透状态：null = 还没读到
+    final tunnel = useState<Map<String, dynamic>?>(null);
 
     useEffect(() {
       var alive = true;
@@ -38,6 +41,9 @@ class McpGuidePage extends HookConsumerWidget {
       });
       _readToken().then((v) {
         if (alive) token.value = v;
+      });
+      _fetchTunnel().then((v) {
+        if (alive) tunnel.value = v;
       });
       return () => alive = false;
     }, const []);
@@ -285,11 +291,57 @@ class McpGuidePage extends HookConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // 真实状态：页面加载 / 点刷新时请求本机 8765 的 tunnel.status
                 _StatusRow(
-                  ok: false,
-                  text: '未配置（局域网外无法连接）',
+                  ok: tunnel.value?['connected'] == true,
+                  text: tunnel.value == null
+                      ? '读取中…'
+                      : (tunnel.value!['connected'] == true
+                          ? '已连接${_addrSuffix(tunnel.value!)}'
+                          : (tunnel.value!['running'] == true
+                              ? 'frpc 已启动，但隧道未建立'
+                              : (tunnel.value!['configSaved'] == true
+                                  ? '配置已保存，未启动'
+                                  : '未配置（局域网外无法连接）'))),
                 ),
-                SizedBox(height: 12.h),
+                SizedBox(height: 8.h),
+                Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _refreshTunnel(tunnel),
+                      icon: Icon(Icons.refresh_rounded, size: 15.sp),
+                      label: Text('刷新', style: TextStyle(fontSize: 12.sp)),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    if (tunnel.value?['binaryInstalled'] == true) ...[
+                      SizedBox(width: 6.w),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await _tunnelAction(
+                            tunnel.value?['running'] == true ? 'stop' : 'start',
+                          );
+                          _refreshTunnel(tunnel);
+                        },
+                        icon: Icon(
+                          tunnel.value?['running'] == true
+                              ? Icons.stop_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 15.sp,
+                        ),
+                        label: Text(
+                          tunnel.value?['running'] == true ? '停止' : '启动',
+                          style: TextStyle(fontSize: 12.sp),
+                        ),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                SizedBox(height: 8.h),
                 Text(
                   '1. 打开 panel.chmlfrp.net → 隧道管理 → 添加隧道',
                   style: TextStyle(fontSize: 12.5.sp, height: 1.6),
@@ -497,6 +549,63 @@ type = tcp
 local_ip = 127.0.0.1
 local_port = 8765
 remote_port = 你的外网端口""";
+
+  /// 直接请求本机 8765 的 /mcp 端点（HTTP 模式下 App 自己也是客户端）
+  static const _localMcpUrl = 'http://127.0.0.1:8765/mcp';
+
+  Future<Map<String, dynamic>?> _fetchTunnel() async {
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 4);
+      final req = await client.postUrl(Uri.parse(_localMcpUrl));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 't1',
+        'method': 'tools/call',
+        'params': {'name': 'jsx_tunnel', 'arguments': {'action': 'status'}},
+      }));
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      client.close();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final result = json['result'] as Map<String, dynamic>?;
+      final list = result?['content'] as List?;
+      final content = (list != null && list.isNotEmpty) ? list.first : null;
+      final text = (content as Map?)?['text'] as String?;
+      if (text == null) return null;
+      return jsonDecode(text) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _refreshTunnel(ValueNotifier<Map<String, dynamic>?> state) async {
+    state.value = await _fetchTunnel();
+  }
+
+  Future<void> _tunnelAction(String action) async {
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 4);
+      final req = await client.postUrl(Uri.parse(_localMcpUrl));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 't2',
+        'method': 'tools/call',
+        'params': {'name': 'jsx_tunnel', 'arguments': {'action': action}},
+      }));
+      final resp = await req.close();
+      await resp.drain<void>();
+      client.close();
+    } catch (_) {}
+  }
+
+  static String _addrSuffix(Map<String, dynamic> t) {
+    final addrs = (t['addresses'] as List?)?.whereType<String>().toList() ?? [];
+    return addrs.isEmpty ? '' : '  ${addrs.first}';
+  }
 
   Future<String?> _readToken() async {
     try {

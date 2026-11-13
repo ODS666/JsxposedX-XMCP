@@ -148,9 +148,34 @@ class McpHttpHandler(
         @Suppress("UNCHECKED_CAST")
         val args = (params["arguments"] as? Map<String, Any?>) ?: emptyMap()
 
-        // 复用同一套分派：先试 MCP 方法名映射，再直接当 method 调
-        val method = McpToolSchemas.methodOf(name)
-            ?: return toolError("未知工具: $name")
+        // 带 action 语义的工具需要按参数决定具体协议方法
+        val method = when (name) {
+            "jsx_tunnel" -> when (args["action"] as? String) {
+                "save" -> "tunnel.saveConfig"
+                "read" -> "tunnel.readConfig"
+                "template" -> "tunnel.template"
+                "start" -> "tunnel.start"
+                "stop" -> "tunnel.stop"
+                else -> "tunnel.status"
+            }
+            "jsx_scope" -> when (args["action"] as? String) {
+                "add" -> "scope.add"
+                "remove" -> "scope.remove"
+                else -> "scope.list"
+            }
+            "jsx_console" -> when (args["action"] as? String) {
+                "start" -> "console.start"
+                "stop" -> "console.stop"
+                "clear" -> "console.clear"
+                "set_level" -> "console.set_level"
+                "set_search" -> "console.set_search"
+                "set_paused" -> "console.set_paused"
+                "set_autoscroll" -> "console.set_autoscroll"
+                else -> "console.get_state"
+            }
+            "jsx_diagnose" -> "hook.status"
+            else -> McpToolSchemas.methodOf(name)
+        } ?: return toolError("未知工具: $name")
 
         return try {
             val r = requestHandler(mapOf("method" to method, "params" to args))

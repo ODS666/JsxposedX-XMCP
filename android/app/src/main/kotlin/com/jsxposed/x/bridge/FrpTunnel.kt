@@ -25,26 +25,30 @@ class FrpTunnel(private val context: Context) {
         const val PID_PATH = "/data/local/tmp/jsx-frpc/frpc.pid"
     }
 
-    private fun su(cmd: String, timeoutSec: Long = 15): String = try {
-        val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-        val out = StringBuilder()
-        val t = Thread {
-            runCatching {
-                p.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { out.append(it).append('\n') }
+    private fun su(cmd: String, timeoutSec: Long = 15): String {
+        return try {
+            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            val out = StringBuilder()
+            val t = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { out.append(it).append('\n') }
+                    }
                 }
+            }.apply { isDaemon = true; start() }
+
+            if (!p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                t.join(1000)
+                "[timeout] $out"
+            } else {
+                t.join(1000)
+                out.toString()
             }
-        }.apply { isDaemon = true; start() }
-        if (!p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
-            p.destroyForcibly()
-            t.join(1000)
-            return "[timeout] ${out}"
+        } catch (e: Exception) {
+            Log.w(TAG, "su failed: $cmd", e)
+            ""
         }
-        t.join(1000)
-        out.toString()
-    } catch (e: Exception) {
-        Log.w(TAG, "su failed: $cmd", e)
-        ""
     }
 
     /** 读用户填的 frpc.ini */
