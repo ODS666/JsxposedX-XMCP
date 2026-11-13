@@ -177,14 +177,14 @@ jobs:
 
           NDK=$(ls -d $ANDROID_HOME/ndk/* | tail -1)
           for abi in arm64-v8a armeabi-v7a; do
-            case $abi in
-              arm64-v8a)   TRIPLE=aarch64-linux-android; API=21 ;;
-              armeabi-v7a) TRIPLE=armv7a-linux-androideabi; API=21 ;;
-            esac
             BUILD=.cache/capstone-build/$abi
+            # capstone 5.0.1 的目标名就叫 `capstone`（静态/动态由 BUILD_SHARED_LIBS 决定，
+            # 没有 capstone-static 这个 target —— 之前用错了名字才会 "No rule to make target"）
             cmake -S $SRC -B $BUILD \
               -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-$API \
+              -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-21 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF \
               -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF \
               -DCAPSTONE_ARM_SUPPORT=ON -DCAPSTONE_ARM64_SUPPORT=ON \
               -DCAPSTONE_X86_SUPPORT=OFF -DCAPSTONE_MIPS_SUPPORT=OFF \
@@ -192,12 +192,15 @@ jobs:
               -DCAPSTONE_SYSZ_SUPPORT=OFF -DCAPSTONE_XCORE_SUPPORT=OFF \
               -DCAPSTONE_M68K_SUPPORT=OFF -DCAPSTONE_TMS320C64X_SUPPORT=OFF \
               -DCAPSTONE_M680X_SUPPORT=OFF -DCAPSTONE_EVM_SUPPORT=OFF \
-              -DCAPSTONE_BUILD_STATIC=ON -DCAPSTONE_BUILD_SHARED=OFF \
               -DCAPSTONE_BUILD_TESTS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF \
-              -DCMAKE_BUILD_TYPE=Release > /dev/null
-            cmake --build $BUILD --target capstone-static -j"$(nproc)" > /dev/null
+              -DCAPSTONE_BUILD_CSTEST=OFF -DCAPSTONE_INSTALL=OFF \
+              > /dev/null
+            # 不指定 --target：capstone 各版本的 target 名不一致（5.0.1 是 capstone，
+            # 更早是 capstone-static），直接全量构建再找 .a 最稳。
+            cmake --build $BUILD -j"$(nproc)" > /dev/null
             mkdir -p $OUT/$abi
             find $BUILD -name 'libcapstone.a' -exec cp {} $OUT/$abi/ \;
+            test -f $OUT/$abi/libcapstone.a || { echo "::error::$abi libcapstone.a 没生成"; ls -R $BUILD | head -40; exit 1; }
             ls -lh $OUT/$abi/
           done
           mkdir -p $OUT/include
