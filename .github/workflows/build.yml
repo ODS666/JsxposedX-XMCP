@@ -129,25 +129,39 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: gradle
 
-      # Gradle build cache：native 编译产物（.cxx）与 Java 编译结果跨构建复用。
-      # 这是把 6~7 分钟 native 编译变成"没改就秒过"的关键。
-      - name: Cache gradle build
+      # 只缓存真正能省时间的产物：
+      #   android/app/.cxx        CMake 的编译产物（省 native 重编）
+      #   android/app/build       Flutter/Java 中间产物
+      # 不缓存 ~/.gradle/caches —— 它有几个 G，解压要 1 分 40 秒，
+      # 而依赖本身 runner 侧有 maven 缓存，得不偿失。
+      - name: Cache build outputs
         uses: actions/cache@v4
         with:
           path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            android/.gradle
             android/app/.cxx
             android/app/build
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/app/src/main/cpp/**') }}
+          key: buildout-${{ runner.os }}-${{ matrix.flavor }}-${{ hashFiles('android/app/src/main/cpp/**', 'android/app/build.gradle.kts', 'pubspec.lock') }}
           restore-keys: |
-            gradle-${{ runner.os }}-
+            buildout-${{ runner.os }}-${{ matrix.flavor }}-
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
+      # setup-android 默认会装 platform-tools 并做一轮许可/组件检查（实测 1 分 40 秒）。
+      # runner 镜像已自带完整 SDK，这里只补环境变量与许可证。
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          # ubuntu runner 的 SDK 固定在 /usr/local/lib/android/sdk
+          if [[ -z "${ANDROID_HOME:-}" ]]; then
+            export ANDROID_HOME=/usr/local/lib/android/sdk
+            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "SDK: $ANDROID_HOME"
+          echo "platforms: $(ls $ANDROID_HOME/platforms 2>/dev/null | tr '\n' ' ')"
+          echo "build-tools: $(ls $ANDROID_HOME/build-tools 2>/dev/null | tr '\n' ' ')"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       # NDK 一次装好。runner 镜像里通常已有某个版本，先查再装，能省 20~40s。
       - name: Install NDK + CMake
