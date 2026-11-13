@@ -1,4 +1,4 @@
-﻿package com.jsxposed.x.bridge
+package com.jsxposed.x.bridge
 
 import android.content.Context
 import android.os.Build
@@ -13,10 +13,16 @@ import java.net.NetworkInterface
 import java.util.zip.ZipFile
 
 /**
- * MCP 鎵╁睍鏂规硶锛堣澶囩锛夈€? *
- * 鍙ˉ PC 绔?agent 鐪熸闇€瑕併€佽€屽師鍗忚缂虹殑鍥涚被鑳藉姏锛? *   1. scope.*        鈥斺€?鐩存帴鍙敤鐨?LSPosed 浣滅敤鍩熻鍐欙紙甯﹀け璐ュ師鍥狅紝涓嶅啀鍙洖 boolean锛? *   2. script.push    鈥斺€?鍐欒剼鏈?+ 寮€寮€鍏?+ 閲嶅缓蹇収锛屼竴娆?RPC 瀹屾垚
- *   3. hook.status    鈥斺€?鐩爣杩涚▼鍒板簳娉ㄥ叆娌℃湁锛坙ogcat 瀹炶瘉锛屼笉鏄寽锛? *   4. device.network 鈥斺€?灞€鍩熺綉 IP锛孭C 绔笉鐢ㄦ墜鎶? *
- * 璁捐绾︽潫锛氫笉鏀规棦鏈夋柟娉曡涔夛紝鍏ㄩ儴璧?fallback锛涜€?PC 绔笉璁よ繖浜涙柟娉曚篃涓嶅彈褰卞搷銆? */
+ * MCP 扩展方法（设备端）。
+ *
+ * 只补 PC 端 agent 真正需要、而原协议缺的四类能力：
+ *   1. scope.*        —— 直接可用的 LSPosed 作用域读写（带失败原因，不再只回 boolean）
+ *   2. script.push    —— 写脚本 + 开开关 + 重建快照，一次 RPC 完成
+ *   3. hook.status    —— 目标进程到底注入没有（logcat 实证，不是猜）
+ *   4. device.network —— 局域网 IP，PC 端不用手抄
+ *
+ * 设计约束：不改既有方法语义，全部走 fallback；老 PC 端不认这些方法也不受影响。
+ */
 class McpExtras(private val context: Context) {
 
     companion object {
@@ -38,13 +44,14 @@ class McpExtras(private val context: Context) {
         else -> null
     }
 
-    // ---------------- 浣滅敤鍩?----------------
+    // ---------------- 作用域 ----------------
 
     /**
-     * 璧?LSPosed 瀹樻柟 requestScope锛堜細寮圭獥/閫氱煡锛夛紝骞舵妸澶辫触鍘熷洜鍘熸牱甯﹀洖鍘汇€?     * 寮逛笉鍑烘潵鐨勪笁涓湡瀹炲師鍥狅紝閮戒綋鐜板湪 errorCode 閲岋細
-     *   SERVICE_NULL      妯″潡娌″湪 LSPosed 閲屽惎鐢紙鎴栨鏋惰烦杩囦簡鏈ā鍧楋紝鍏稿瀷鏄?api102 鍖呰鍦?API101 妗嗘灦涓婏級
-     *   NO_PROMPT         妗嗘灦鏀跺埌璇锋眰浣嗘病寮癸紙Android 13+ 閫氱煡鏉冮檺娌℃巿 鈫?閫氱煡琚潤榛樹涪寮冿級
-     *   DENIED/TIMEOUT    鐢ㄦ埛鐐逛簡鎷掔粷 / 瓒呮椂
+     * 走 LSPosed 官方 requestScope（会弹窗/通知），并把失败原因原样带回去。
+     * 弹不出来的三个真实原因，都体现在 errorCode 里：
+     *   SERVICE_NULL      模块没在 LSPosed 里启用（或框架跳过了本模块，典型是 api102 包装在 API101 框架上）
+     *   NO_PROMPT         框架收到请求但没弹（Android 13+ 通知权限没授 → 通知被静默丢弃）
+     *   DENIED/TIMEOUT    用户点了拒绝 / 超时
      */
     private fun scopeAdd(params: Map<String, Any?>?): Map<String, Any?> {
         val pkg = requireString(params, "packageName")
@@ -54,7 +61,7 @@ class McpExtras(private val context: Context) {
         }
 
         if (!LSPosed.isServiceConnected()) {
-            return fail("SERVICE_NULL", "XposedService 鏈繛鎺ワ細妯″潡娌″湪 LSPosed 閲屽惎鐢紝鎴栧綋鍓嶈鐨勬槸 api102 鍖呰€屾鏋跺彧鏀寔 API101")
+            return fail("SERVICE_NULL", "XposedService 未连接：模块没在 LSPosed 里启用，或当前装的是 api102 包而框架只支持 API101")
         }
 
         var prompted = false
@@ -79,7 +86,7 @@ class McpExtras(private val context: Context) {
             override fun onDenied(packageName: String) {
                 synchronized(lock) {
                     settled = true
-                    result = fail("DENIED", "鐢ㄦ埛鎷掔粷浜嗕綔鐢ㄥ煙鐢宠锛?packageName")
+                    result = fail("DENIED", "用户拒绝了作用域申请：$packageName")
                     lock.notifyAll()
                 }
             }
@@ -87,7 +94,7 @@ class McpExtras(private val context: Context) {
             override fun onTimeout(packageName: String) {
                 synchronized(lock) {
                     settled = true
-                    result = fail("TIMEOUT", "浣滅敤鍩熺敵璇疯秴鏃讹紙鐢ㄦ埛娌＄偣锛夛細$packageName")
+                    result = fail("TIMEOUT", "作用域申请超时（用户没点）：$packageName")
                     lock.notifyAll()
                 }
             }
@@ -95,13 +102,13 @@ class McpExtras(private val context: Context) {
             override fun onFailed(packageName: String, message: String) {
                 synchronized(lock) {
                     settled = true
-                    result = fail("REQUEST_FAILED", "LSPosed 鎷掔粷璇ョ敵璇凤細$message")
+                    result = fail("REQUEST_FAILED", "LSPosed 拒绝该申请：$message")
                     lock.notifyAll()
                 }
             }
         })
 
-        // 绛夊洖璋冿紝鏈€澶?20s
+        // 等回调，最多 20s
         synchronized(lock) {
             val deadline = System.currentTimeMillis() + 20_000
             while (!settled) {
@@ -116,17 +123,17 @@ class McpExtras(private val context: Context) {
             if (settled) return result!!
         }
 
-        // 20s 鍐呮病鏈変换浣曞洖璋?= 妗嗘灦鏃㈡病寮圭獥涔熸病鎶ラ敊
+        // 20s 内没有任何回调 = 框架既没弹窗也没报错
         return fail(
             if (prompted) "TIMEOUT" else "NO_PROMPT",
             buildString {
-                append("requestScope 鍙戝嚭鍚?20s 鏃犲洖璋冿紝涓?)
-                append(if (prompted) "宸插脊绐椾絾鏃犱汉鎿嶄綔" else "妗嗘灦娌℃湁寮逛换浣?UI")
-                append("銆傝渚濇纭锛?)
-                append("鈶燣SPosed 閲屾湰妯″潡澶勪簬銆屽凡鍚敤銆嶏紱")
-                append("鈶ndroid 13+ 宸叉巿浜堥€氱煡鏉冮檺锛圥OST_NOTIFICATIONS锛夛紝鍚﹀垯鐢宠閫氱煡琚潤榛樹涪寮冿紱")
-                append("鈶SPosed 璁剧疆閲屾湭鍏抽棴銆屼綔鐢ㄥ煙鐢宠銆嶏紱")
-                append("鈶ｆ鏋?API 鐗堟湰 鈮?93銆?)
+                append("requestScope 发出后 20s 无回调，且")
+                append(if (prompted) "已弹窗但无人操作" else "框架没有弹任何 UI")
+                append("。请依次确认：")
+                append("①LSPosed 里本模块处于「已启用」；")
+                append("②Android 13+ 已授予通知权限（POST_NOTIFICATIONS），否则申请通知被静默丢弃；")
+                append("③LSPosed 设置里未关闭「作用域申请」；")
+                append("④框架 API 版本 ≥ 93。")
             }
         )
     }
@@ -138,10 +145,11 @@ class McpExtras(private val context: Context) {
         else fail("REMOVE_FAILED", err)
     }
 
-    // ---------------- 鑴氭湰涓€姝ヤ笅鍙?----------------
+    // ---------------- 脚本一步下发 ----------------
 
     /**
-     * write 鈫?toggle(on) 鈫?閲嶅缓蹇収銆傚師鏉?PC 绔杩炲彂涓夋鑴氭湰鎿嶄綔锛屼腑闂翠换涓€澶辫触灏卞崐姝荤姸鎬併€?     */
+     * write → toggle(on) → 重建快照。原来 PC 端要连发三次脚本操作，中间任一失败就半死状态。
+     */
     private fun scriptPush(params: Map<String, Any?>?): Map<String, Any?> {
         val pkg = requireString(params, "packageName")
         val name = requireString(params, "name")
@@ -150,11 +158,12 @@ class McpExtras(private val context: Context) {
 
         project.createJsScript(pkg, content, name, false)
 
-        // 鍐欑洏鍚庡繀椤绘寜銆岃澶囩湡瀹炲叏璺緞銆嶅彇 key 鈥斺€?ScriptLoader 鐢ㄧ殑灏辨槸鍏ㄨ矾寰勶紝
-        // 鑻ヨ繖閲岀敤瑁告枃浠跺悕褰?key锛屽紑鍏虫案杩滃涓嶄笂锛岃剼鏈細涓€鐩磋璁や负 disabled銆?        val all = project.getJsScripts(pkg)
+        // 写盘后必须按「设备真实全路径」取 key —— ScriptLoader 用的就是全路径，
+        // 若这里用裸文件名当 key，开关永远对不上，脚本会一直被认为 disabled。
+        val all = project.getJsScripts(pkg)
         val target = all.firstOrNull { it.endsWith("/$name") || it == name }
             ?: all.firstOrNull { java.io.File(it).name == name }
-            ?: throw IllegalStateException("鍐欏叆鍚庢壘涓嶅埌鑴氭湰 $name锛屾鏌ラ」鐩洰褰曟潈闄?)
+            ?: throw IllegalStateException("写入后找不到脚本 $name，检查项目目录权限")
 
         val switchKey = "xposed_check_status_${pkg}_$target"
         pinia.setValue(space = P, key = switchKey, value = enabled)
@@ -174,7 +183,7 @@ class McpExtras(private val context: Context) {
                 "enabled" to enabled,
                 "enabledScriptCount" to enabledCount,
                 "snapshotRebuilt" to true,
-                "nextStep" to "force-stop 鐩爣搴旂敤鍚庨噸鏂版媺璧凤紝娉ㄥ叆鎵嶄細鐢熸晥",
+                "nextStep" to "force-stop 目标应用后重新拉起，注入才会生效",
             )
         )
     }
@@ -201,15 +210,18 @@ class McpExtras(private val context: Context) {
         )
     }
 
-    // ---------------- 娉ㄥ叆瀹炶瘉 ----------------
+    // ---------------- 注入实证 ----------------
 
     /**
-     * 涓嶇寽锛岀洿鎺ョ湅涓ゅ璇佹嵁锛?     *   ps    鈥斺€?鐩爣杩涚▼鍦ㄤ笉鍦?     *   logcat鈥斺€?鏈夋病鏈?MainHook 鎵撶殑閭ｈ finish锛堟ā鍧楃湡姝ｅ姞杞藉畬鎵嶆墦锛?     */
+     * 不猜，直接看两处证据：
+     *   ps    —— 目标进程在不在
+     *   logcat—— 有没有 MainHook 打的那行 finish（模块真正加载完才打）
+     */
     private fun hookStatus(params: Map<String, Any?>?): Map<String, Any?> {
         val pkg = params?.get("packageName") as? String
         val caps = statusSummary()
 
-        val pidOut = su("pidof -s ${pkg ?: context.packageName} 2>/dev/null || echo 0")
+        val pidOut = su("pidof -s ${pkg ?: "com.jsxposed.x"} 2>/dev/null || echo 0")
         val pid = pidOut.trim().toIntOrNull() ?: 0
 
         val grep = if (pkg != null) {
@@ -239,7 +251,10 @@ class McpExtras(private val context: Context) {
     )
 
     /**
-     * 璇绘湰 APK 鑷繁鐨?META-INF/xposed/module.prop銆?     * 杩欐槸鍒ゆ柇銆岃閿?flavor銆嶇殑鍞竴鍙潬璇佹嵁锛歮inApiVersion=102 鐨勫寘瑁呭埌鍙敮鎸?101 鐨勬鏋朵笂锛?     * LSPosed 浼氶潤榛樿烦杩囷紝logcat 涓€琛岄兘娌℃湁銆?     */
+     * 读本 APK 自己的 META-INF/xposed/module.prop。
+     * 这是判断「装错 flavor」的唯一可靠证据：minApiVersion=102 的包装到只支持 101 的框架上，
+     * LSPosed 会静默跳过，logcat 一行都没有。
+     */
     private fun ownModuleProp(): Map<String, String> {
         val out = mutableMapOf<String, String>()
         try {
@@ -261,7 +276,7 @@ class McpExtras(private val context: Context) {
         return out
     }
 
-    // ---------------- 缃戠粶 ----------------
+    // ---------------- 网络 ----------------
 
     private fun networkInfo(): Map<String, Any?> {
         val addrs = mutableListOf<String>()
@@ -290,7 +305,7 @@ class McpExtras(private val context: Context) {
         )
     }
 
-    // ---------------- 宸ュ叿 ----------------
+    // ---------------- 工具 ----------------
 
     private fun su(cmd: String): String = try {
         val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
