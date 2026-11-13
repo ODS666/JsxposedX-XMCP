@@ -64,8 +64,10 @@ jobs:
           elif [[ "$event" == "pull_request" ]]; then
             flavors="api101"; types="debug"
           elif [[ "$ref" == refs/tags/v* ]]; then
+            # 发版才出双包（框架 API <101 的用户要用 api100）
             flavors="api100 api101"; types="release"
           else
+            # 日常 push 只出 api101：两个 flavor 编译 native 部分完全重复，白花一倍时间
             flavors="api101"; types="release"
           fi
 
@@ -132,8 +134,30 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install CMake 3.22.1
-        run: sdkmanager --install "cmake;3.22.1"
+      # NDK 一次装好（缓存命中时 0 秒）。之前每次构建都要现装，光这一步就 17s 起步，
+      # 而且会挤占磁盘。版本要和 flutter.ndkVersion 一致。
+      - name: Install NDK + CMake
+        run: |
+          sdkmanager --install "cmake;3.22.1" "ndk;28.2.13676358"
+          echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
+
+      # capstone 在 CMake configure 阶段从 GitHub clone，网络慢时能吃掉 3~4 分钟。
+      # 预热到固定路径，再用 CAPSTONE_SOURCE_DIR 指过去（CMakeLists 已支持）。
+      - name: Cache capstone source
+        id: capstone
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/capstone
+          key: capstone-5.0.1-shallow
+
+      - name: Prefetch capstone
+        if: steps.capstone.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .cache
+          # 浅克隆 + 只取 tag，比 FetchContent 的完整 clone 快得多
+          git clone --depth 1 --branch 5.0.1 https://github.com/capstone-engine/capstone.git .cache/capstone
+          du -sh .cache/capstone
 
       - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
@@ -144,6 +168,18 @@ jobs:
 
       - name: flutter pub get
         run: flutter pub get
+
+      # `.dart_tool/build` 里是 build_runner 的资产图；命中缓存后 codegen 从 ~90s 降到几秒。
+      # key 里带 pubspec.lock 哈希，依赖变了自动失效。
+      - name: Cache build_runner
+        uses: actions/cache@v4
+        with:
+          path: |
+            .dart_tool/build
+            .dart_tool/package_config.json
+          key: br-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}-${{ hashFiles('lib/**/*.dart', '!lib/**/*.g.dart') }}
+          restore-keys: |
+            br-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}-
 
       - name: Pigeon codegen
         run: ./.buildScript/pigen_watch.sh --once
@@ -210,11 +246,23 @@ jobs:
           echo "keystore OK, alias=$ALIAS"
 
       - name: Build APK
+        env:
+          CAPSTONE_SOURCE_DIR: ${{ github.workspace }}/.cache/capstone
         run: |
+          set -euo pipefail
+          echo "::group::前置检查"
+          echo "capstone: $CAPSTONE_SOURCE_DIR  exists=$([[ -d $CAPSTONE_SOURCE_DIR ]] && echo yes || echo no)"
+          echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
+          echo "ABI: (见 build.gradle.kts abiFilters)"
+          echo "::endgroup::"
+          echo "build-start: $(date -u +%H:%M:%S)"
+          set -o pipefail
           flutter build apk \
             --flavor ${{ matrix.flavor }} \
             --${{ matrix.build_type }} \
-            --target-platform ${{ env.ANDROID_TARGET_PLATFORMS }}
+            --target-platform ${{ env.ANDROID_TARGET_PLATFORMS }} \
+            2>&1 | while IFS= read -r line; do printf '%s %s\n' "$(date -u +%H:%M:%S)" "$line"; done
+          echo "build-end: $(date -u +%H:%M:%S)"
 
       - name: Verify signature
         if: matrix.build_type == 'release'

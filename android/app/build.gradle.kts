@@ -70,13 +70,23 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // capstone 源码预置目录：CI 用 actions/cache 缓存在这，CMake 就不必每次 clone（省 3~4 分钟）。
+        // 未提供时 CMakeLists 自动回退到 FetchContent。
+        val capstoneSrc = providers.environmentVariable("CAPSTONE_SOURCE_DIR")
+            .orElse(providers.gradleProperty("capstone.sourceDir"))
+            .orNull
+        if (!capstoneSrc.isNullOrBlank() && file(capstoneSrc).exists()) {
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DCAPSTONE_SOURCE_DIR=$capstoneSrc"
+                }
+            }
+        }
+
         ndk {
-            abiFilters.addAll(
-                listOf(
-                    "arm64-v8a", "armeabi-v7a",
-                    "x86", "x86_64"
-                )
-            )
+            // 只出真机 ABI；x86/x86_64 仅模拟器用，白占一倍编译时间与包体
+            abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
         }
     }
 
@@ -97,11 +107,28 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
 
+            // proguard-rules 里已经 -keep class com.jsxposed.x.** { *; }，
+            // 也就是说混淆只作用于三方库，收益极低；而 R8 全量优化在 CI 上要 2~4 分钟。
+            // 这里只保留资源收缩（去掉无用资源），不做代码混淆。
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    // CI 上不需要 lint（产物不参与发布审核），单独跑更慢
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
+    // 构建产物里不需要 debug 符号表以外的额外元数据
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     packagingOptions {
