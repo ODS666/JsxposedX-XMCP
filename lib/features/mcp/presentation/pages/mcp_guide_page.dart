@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -664,54 +665,20 @@ useCompression = false""";
   /// 直接请求本机 8765 的 /mcp 端点（HTTP 模式下 App 自己也是客户端）
   static const _localMcpUrl = 'http://127.0.0.1:8765/mcp';
 
-  Future<Map<String, dynamic>?> _fetchTunnel() async {
-    try {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 4);
-      final req = await client.postUrl(Uri.parse(_localMcpUrl));
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({
-        'jsonrpc': '2.0',
-        'id': 't1',
-        'method': 'tools/call',
-        'params': {'name': 'jsx_tunnel', 'arguments': {'action': 'status'}},
-      }));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
-      client.close();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final result = json['result'] as Map<String, dynamic>?;
-      final list = result?['content'] as List?;
-      final content = (list != null && list.isNotEmpty) ? list.first : null;
-      final text = (content as Map?)?['text'] as String?;
-      if (text == null) return null;
-      return jsonDecode(text) as Map<String, dynamic>;
-    } catch (_) {
-      return null;
-    }
-  }
+  /// 原生通道：直连 Kotlin，不走网络栈
+  static const _tunnelChannel = MethodChannel('com.jsxposed.xmcp/tunnel');
+
+  Future<Map<String, dynamic>?> _fetchTunnel() => _tunnelCall({'action': 'status'});
+
 
   Future<void> _refreshTunnel(ValueNotifier<Map<String, dynamic>?> state) async {
     state.value = await _fetchTunnel();
   }
 
   Future<void> _tunnelAction(String action) async {
-    try {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 4);
-      final req = await client.postUrl(Uri.parse(_localMcpUrl));
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({
-        'jsonrpc': '2.0',
-        'id': 't2',
-        'method': 'tools/call',
-        'params': {'name': 'jsx_tunnel', 'arguments': {'action': action}},
-      }));
-      final resp = await req.close();
-      await resp.drain<void>();
-      client.close();
-    } catch (_) {}
+    await _tunnelCall({'action': action});
   }
+
 
   /// 下载 frpc 并安装到 /data/local/tmp/jsx-frpc/frpc
   Future<void> _downloadFrpc(
@@ -749,32 +716,35 @@ useCompression = false""";
   /// 通用隧道调用：action + 额外参数
   Future<Map<String, dynamic>?> _tunnelCall(
     Map<String, dynamic> args, {
-    Duration timeout = const Duration(seconds: 20),
+    Duration timeout = const Duration(minutes: 5),
   }) async {
     try {
-      final client = HttpClient()
-        ..connectionTimeout = timeout
-        ..idleTimeout = timeout;
-      final req = await client.postUrl(Uri.parse(_localMcpUrl));
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({
-        'jsonrpc': '2.0',
-        'id': 't3',
-        'method': 'tools/call',
-        'params': {'name': 'jsx_tunnel', 'arguments': args},
-      }));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
-      client.close();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final result = json['result'] as Map<String, dynamic>?;
-      final list = result?['content'] as List?;
-      final content = (list != null && list.isNotEmpty) ? list.first : null;
-      final text = (content as Map?)?['text'] as String?;
-      if (text == null) return null;
-      return jsonDecode(text) as Map<String, dynamic>;
-    } catch (_) {
-      return null;
+      final action = args['action'] as String? ?? 'status';
+      // 方法名与原生侧对齐
+      final method = switch (action) {
+        'installFrpc' => 'installFrpc',
+        'checkFrpc' => 'checkFrpc',
+        'import' => 'importConfig',
+        'read' => 'readConfig',
+        'template' => 'template',
+        'start' => 'start',
+        'stop' => 'stop',
+        'setAutoStart' => 'setAutoStart',
+        _ => 'status',
+      };
+
+      final raw = await _tunnelChannel
+          .invokeMethod<String>(method, args)
+          .timeout(timeout);
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } on PlatformException catch (e) {
+      // 把原生异常转成可读结果，不再静默 null
+      return {'error': '${e.code}: ${e.message}'};
+    } on TimeoutException {
+      return {'error': 'TIMEOUT', 'reason': 'TIMEOUT'};
+    } catch (e) {
+      return {'error': e.toString()};
     }
   }
 

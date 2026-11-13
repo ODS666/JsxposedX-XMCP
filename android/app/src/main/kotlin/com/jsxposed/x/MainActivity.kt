@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.jsxposed.x.bridge.DesktopBridgeMessengerHolder
+import com.jsxposed.x.bridge.TunnelChannel
 import com.jsxposed.x.bridge.DesktopConnectionReporter
 import com.jsxposed.x.core.bridge.lsposed_native.LSPosed
 import com.jsxposed.x.core.utils.log.LogX
@@ -15,6 +16,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingLsposedCheck: Runnable? = null
+    private var tunnelChannel: TunnelChannel? = null
 
     companion object {
         private const val TAG = "FINDBUGS"
@@ -26,6 +28,10 @@ class MainActivity : FlutterActivity() {
         NativeProvider.registerAll(this, flutterEngine.dartExecutor.binaryMessenger)
         DesktopConnectionReporter.attach(flutterEngine.dartExecutor.binaryMessenger)
         DesktopBridgeMessengerHolder.attach(flutterEngine.dartExecutor.binaryMessenger)
+        // 内网穿透走原生通道，绕开本地 HTTP 可能被 ROM 拦截的问题
+        tunnelChannel = TunnelChannel(this).also {
+            it.register(flutterEngine.dartExecutor.binaryMessenger)
+        }
         Log.d(TAG, "NativeProvider registered")
     }
 
