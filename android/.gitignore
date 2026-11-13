@@ -1,0 +1,15 @@
+.gradle/
+build/
+captures/
+local.properties
+.cxx/
+.externalNativeBuild/
+.kotlin/
+.codex_tmp_appdata/
+# Local signing files
+.key/
+key.properties
+**/*.keystore
+**/*.jks
+# 例外：CI 需要这把发布密钥（口令走 Secret，文件本身不含口令）
+!xmcp-release.jks

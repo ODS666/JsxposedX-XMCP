@@ -1,0 +1,243 @@
+name: Build XMCP APK
+
+# 只做一件事：编译 com.jsxposed.xmcp 的 Xposed 模块 APK，并用 BOSS 提供的 jks 签名。
+# 桌面端（Windows/macOS/Linux）不在这里构建——本仓库用途是手机端 MCP 桥。
+#
+# 需要的 Secrets（Settings → Secrets and variables → Actions）：
+#   ANDROID_KEYSTORE_BASE64   com.jsxposed.xmcp.jks 的 base64（末尾不要带换行）
+#   ANDROID_STORE_PASSWORD    密钥库口令
+#   ANDROID_KEY_PASSWORD      密钥口令（多数情况下与上面相同）
+#   ANDROID_KEY_ALIAS         密钥别名，本仓库固定为 com.jsxposed.xmcp（有默认值，可不填）
+#
+# 不配 Secret 也能跑：会产出未签名 APK，用于先验证编译是否通。
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Xposed API flavor'
+        required: true
+        default: api101
+        type: choice
+        options: [api100, api101, both]
+      build_type:
+        description: 'Build type'
+        required: true
+        default: release
+        type: choice
+        options: [debug, release, both]
+
+env:
+  FLUTTER_VERSION: '3.41.9'
+  JAVA_VERSION: '17'
+  # LIEF 预编译库只提供 arm64-v8a / armeabi-v7a
+  ANDROID_TARGET_PLATFORMS: 'android-arm,android-arm64'
+  APP_ID: com.jsxposed.xmcp
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Resolve matrix
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.compute.outputs.include }}
+    steps:
+      - id: compute
+        shell: bash
+        run: |
+          set -euo pipefail
+          event="${{ github.event_name }}"
+          ref="${{ github.ref }}"
+          in_flavor="${{ github.event.inputs.flavor }}"
+          in_type="${{ github.event.inputs.build_type }}"
+
+          if [[ "$event" == "workflow_dispatch" ]]; then
+            flavors=$([[ "$in_flavor" == "both" ]] && echo "api100 api101" || echo "$in_flavor")
+            types=$([[ "$in_type" == "both" ]] && echo "debug release" || echo "$in_type")
+          elif [[ "$event" == "pull_request" ]]; then
+            flavors="api101"; types="debug"
+          elif [[ "$ref" == refs/tags/v* ]]; then
+            flavors="api100 api101"; types="release"
+          else
+            flavors="api101"; types="release"
+          fi
+
+          include="[]"
+          for f in $flavors; do
+            for t in $types; do
+              include=$(echo "$include" | jq -c --arg f "$f" --arg t "$t" '. + [{flavor:$f, build_type:$t}]')
+            done
+          done
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+          echo "matrix=$include"
+
+  apk:
+    name: ${{ matrix.flavor }} / ${{ matrix.build_type }}
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.resolve.outputs.include) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # 国内镜像只在本地加速用；runner 走 google()/mavenCentral() 更稳，且能命中 gradle 缓存
+      - name: Strip Aliyun maven mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in android/build.gradle.kts android/settings.gradle.kts; do
+            [[ -f "$f" ]] || continue
+            perl -0pi -e 's/\n\s*maven\s*\{\s*url\s*=\s*uri\(\s*"https:\/\/maven\.aliyun\.com\/[^"]*"\s*\)\s*\}//g' "$f"
+          done
+          if grep -rn "aliyun" android/build.gradle.kts android/settings.gradle.kts; then
+            echo "::error::Aliyun mirrors still present"; exit 1
+          fi
+
+      - name: Setup JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install CMake 3.22.1
+        run: sdkmanager --install "cmake;3.22.1"
+
+      - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Pigeon codegen
+        run: ./.buildScript/pigen_watch.sh --once
+
+      # 校验包名确实改成了目标值——改错这一步会立刻炸，不用等装到手机上才发现
+      - name: Verify applicationId
+        run: |
+          set -euo pipefail
+          got=$(grep -oP 'applicationId\s*=\s*"\K[^"]+' android/app/build.gradle.kts | head -1)
+          echo "applicationId = $got"
+          [[ "$got" == "${{ env.APP_ID }}" ]] || { echo "::error::applicationId 是 $got，预期 ${{ env.APP_ID }}"; exit 1; }
+
+      - name: Configure release signing
+        if: matrix.build_type == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+
+          # 密钥库来源优先级：Secret(再注入) > 仓库内 android/xmcp-release.jks
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/xmcp-release.jks
+            echo "keystore: 由 Secret 注入"
+          elif [[ -f android/xmcp-release.jks ]]; then
+            echo "keystore: 使用仓库内 android/xmcp-release.jks"
+          else
+            echo "::warning::既没有 ANDROID_KEYSTORE_BASE64，仓库里也没有 xmcp-release.jks —— 产出 UNSIGNED APK"
+            exit 0
+          fi
+
+          if [[ -z "${STORE_PASSWORD:-}" ]]; then
+            echo "::error::缺少 ANDROID_STORE_PASSWORD —— 没有口令无法签名。"
+            echo "::error::到 Settings → Secrets and variables → Actions 添加后重跑。"
+            exit 1
+          fi
+
+          # Java Properties 按 ISO-8859-1 解析，非 ASCII alias 必须转义
+          esc() { python3 -c 'import sys;print(sys.stdin.read().rstrip("\n").encode("unicode_escape").decode("ascii"))'; }
+          ALIAS="${KEY_ALIAS:-${{ env.APP_ID }}}"
+
+          {
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
+            echo "keyAlias=$(printf '%s' "$ALIAS" | esc)"
+            echo "storeFile=xmcp-release.jks"
+          } > android/key.properties
+
+          # 事先校验：口令或别名不对就在这一步失败，别等构建到一半
+          keytool -list -keystore android/xmcp-release.jks -storepass "$STORE_PASSWORD" -alias "$ALIAS" > /dev/null \
+            || { echo "::error::keytool 校验失败：ANDROID_STORE_PASSWORD 或别名($ALIAS)不对"; exit 1; }
+          echo "keystore OK, alias=$ALIAS"
+
+      - name: Build APK
+        run: |
+          flutter build apk \
+            --flavor ${{ matrix.flavor }} \
+            --${{ matrix.build_type }} \
+            --target-platform ${{ env.ANDROID_TARGET_PLATFORMS }}
+
+      - name: Verify signature
+        if: matrix.build_type == 'release'
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          apk=$(ls build/app/outputs/flutter-apk/*.apk | head -1)
+          echo "APK: $apk"
+          bt=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "$apk" || {
+            echo "::warning::APK 未签名（可能是没配 Secret）"
+            exit 0
+          }
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package:" || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmcp-${{ matrix.flavor }}-${{ matrix.build_type }}
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Stop Gradle daemon
+        if: always()
+        run: (cd android && bash ./gradlew --stop) || true
+
+  release:
+    name: Attach APK to Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Flatten
+        run: |
+          mkdir -p dist
+          find artifacts -name '*.apk' -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true

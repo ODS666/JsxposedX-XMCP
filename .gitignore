@@ -1,0 +1,38 @@
+# ---- 签名相关：口令永不入仓 ----
+# 密钥库本身按需入仓（本仓库为私有）；如改为公开仓库，请把 jks 也移出并用 Secret 注入
+key.properties
+*.keystore
+!android/xmcp-release.jks
+local.properties
+
+# ---- 构建产物 ----
+build/
+**/build/
+.gradle/
+**/.gradle/
+.dart_tool/
+.flutter-plugins-dependencies
+.pub/
+.pub-cache/
+coverage/
+**/Flutter/ephemeral/
+ios/Pods/
+*.iml
+.idea/
+!.idea/runConfigurations/
+!.idea/runConfigurations/**
+**/cpp/.idea/
+
+# ---- 杂项 ----
+*.log
+*.swp
+.DS_Store
+.claude/
+.codex_appdata/
+.codex_localappdata/
+.dart_appdata/
+.dart_home/
+.dart_localappdata/
+.codex_tmp_appdata/
+docs/
+.bin/
