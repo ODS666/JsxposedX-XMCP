@@ -23,12 +23,6 @@ class SplashPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 跳过按钮显示状态
-    final showSkipButton = useState(false);
-
-    // 倒计时秒数
-    final countdown = useState(5);
-
     final versionName = useState<String>("");
     // 三个滑动动画
     final logoAnimation = useSlideAnimation(
@@ -56,39 +50,18 @@ class SplashPage extends HookConsumerWidget {
         versionName.value = await ProcedureUtils.getVersionName();
       });
 
-      Future.delayed(const Duration(seconds: 1), () {
-        if (!isCancelled && context.mounted) {
-          showSkipButton.value = true;
-        }
-      });
-
-      // 倒计时
-      Future.doWhile(() async {
-        await Future.delayed(const Duration(seconds: 1));
-        if (isCancelled || !context.mounted) {
-          return false;
-        }
-        if (countdown.value > 0) {
-          countdown.value--;
-          return true;
-        }
-        return false;
-      }).then((_) {
-        if (!isCancelled && context.mounted) {
-          context.go(HomeRoute.home);
-        }
-      });
-
-      // 启动预检：并行触发 AI、Root、Hook 和 Frida 的环境探测
+      // 启动预检 + 跳转：只等环境探测，不再空等固定秒数
       Future.microtask(() async {
-        // 再并行检测其他状态
-        Future.wait([
+        await Future.wait([
           ref.read(isRootProvider.future),
           ref.read(isHookProvider.future),
           ref.read(isFridaProvider.future),
           ref.read(initProjectProvider.future),
           ref.read(projectsProvider.future),
-        ]);
+        ]).catchError((_) => <dynamic>[]);
+        if (!isCancelled && context.mounted) {
+          context.go(HomeRoute.home);
+        }
       });
 
       hookRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -113,37 +86,8 @@ class SplashPage extends HookConsumerWidget {
       body: SafeArea(
         child: Column(
           children: [
-            // 顶部跳过按钮区域 - 固定高度
-            SizedBox(
-              height: 56.h,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Padding(
-                  padding: EdgeInsets.only(right: 16.w),
-                  child: AnimatedOpacity(
-                    opacity: showSkipButton.value ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 300),
-                    child: TextButton(
-                      onPressed: () => context.go(HomeRoute.home),
-                      style: TextButton.styleFrom(
-                        foregroundColor: context.colorScheme.onSurface
-                            .withValues(alpha: 0.6),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 12.w,
-                          vertical: 6.h,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        '${context.isZh ? '跳过' : 'Skip'} ${countdown.value}s',
-                        style: TextStyle(fontSize: 14.sp),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            // 顶部留白：不再显示跳过按钮（启动即跳转，无需跳过）
+            SizedBox(height: 56.h),
 
             // 上部空白 - 占比 5
             const Spacer(flex: 5),

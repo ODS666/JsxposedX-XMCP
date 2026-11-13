@@ -1,0 +1,480 @@
+import 'dart:io';
+
+import 'package:JsxposedX/common/pages/toast.dart';
+import 'package:JsxposedX/core/extensions/context_extensions.dart';
+import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
+import 'package:JsxposedX/core/transport/jsxposed_protocol.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+
+/// MCP 接入指南页。
+///
+/// 设备端的 WebSocket 桥（8765）就是 MCP 的传输层；电脑端跑一个
+/// 转接进程把 stdio 上的 MCP 请求翻译成这套协议。这里把 agent 需要
+/// 的几项信息（局域网地址、端口、鉴权 token、可用工具）直接摊在 UI 上，
+/// 不用再去翻日志。
+class McpGuidePage extends HookConsumerWidget {
+  const McpGuidePage({super.key});
+
+  static const _tokenPath = '/data/local/tmp/jsx.token';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ips = useMemoized(_localIps, const []);
+    final selectedIp = useState<String?>(ips.isEmpty ? null : ips.first);
+    final token = useState<String?>('');
+    final showToken = useState(false);
+
+    useEffect(() {
+      _readToken().then((v) {
+        if (context.mounted) token.value = v;
+      });
+      return null;
+    }, const []);
+
+    final host = selectedIp.value ?? '127.0.0.1';
+    final wsUrl = 'ws://$host:$jsxposedWebSocketPort';
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('MCP 接入')),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 32.h),
+        children: [
+          _SectionCard(
+            title: '连接地址',
+            subtitle: '电脑端 agent 用这个地址连手机',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ValueListenableBuilder<int>(
+                  valueListenable: AndroidDesktopBridgeServer.instance.clientCount,
+                  builder: (context, count, _) => _StatusRow(
+                    ok: count > 0,
+                    text: count > 0 ? '已连接 $count 个客户端' : '暂无客户端连接',
+                  ),
+                ),
+                SizedBox(height: 12.h),
+                if (ips.length > 1) ...[
+                  DropdownButtonFormField<String>(
+                    value: selectedIp.value,
+                    decoration: const InputDecoration(
+                      labelText: '网卡地址',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final ip in ips)
+                        DropdownMenuItem(value: ip, child: Text(ip)),
+                    ],
+                    onChanged: (v) => selectedIp.value = v,
+                  ),
+                  SizedBox(height: 12.h),
+                ],
+                _CopyRow(label: 'WebSocket', value: wsUrl),
+                SizedBox(height: 8.h),
+                _CopyRow(
+                  label: '环境变量',
+                  value: 'JSX_WS_URL=$wsUrl',
+                ),
+                if (ips.isEmpty) ...[
+                  SizedBox(height: 10.h),
+                  Text(
+                    '没有取到局域网地址，请确认已连 WiFi。也可用 USB 转发：\n'
+                    'adb forward tcp:$jsxposedWebSocketPort tcp:$jsxposedWebSocketPort\n'
+                    '然后用 ws://127.0.0.1:$jsxposedWebSocketPort',
+                    style: TextStyle(
+                      fontSize: 12.sp,
+                      height: 1.5,
+                      color: context.theme.hintColor,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
+            title: '鉴权令牌',
+            subtitle: '可选。设置后所有请求必须带 __token 字段',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _StatusRow(
+                  ok: (token.value ?? '').isNotEmpty,
+                  text: (token.value ?? '').isEmpty ? '未启用（局域网内任何人可连）' : '已启用',
+                ),
+                SizedBox(height: 12.h),
+                if ((token.value ?? '').isNotEmpty)
+                  _CopyRow(
+                    label: 'Token',
+                    value: showToken.value ? token.value! : '•' * 16,
+                    trailing: IconButton(
+                      icon: Icon(
+                        showToken.value
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 18.sp,
+                      ),
+                      onPressed: () => showToken.value = !showToken.value,
+                    ),
+                  ),
+                SizedBox(height: 10.h),
+                Text(
+                  '设置方式（需 root）：\n'
+                  'echo 你的随机串 > $_tokenPath\n'
+                  '然后电脑端设置 JSX_TOKEN=同样的串',
+                  style: TextStyle(
+                    fontSize: 12.sp,
+                    height: 1.6,
+                    color: context.theme.hintColor,
+                  ),
+                ),
+                SizedBox(height: 10.h),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final v = await _readToken();
+                        if (!context.mounted) return;
+                        token.value = v;
+                        ToastMessage.show(
+                          (v ?? '').isEmpty ? '当前未设置 token' : '已刷新',
+                        );
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('刷新'),
+                    ),
+                    SizedBox(width: 8.w),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(
+                          const ClipboardData(text: _tokenPath),
+                        );
+                        ToastMessage.show('路径已复制');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('复制路径'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
+            title: '电脑端接入步骤',
+            subtitle: '以 Claude Desktop / Cursor 为例',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, step) in const [
+                  '下载 jsxposedx-mcp/pc-bridge/mcp-server.mjs',
+                  '在 MCP 客户端配置里加一段 mcpServers（见下）',
+                  '重启客户端，问它「列出 jsx hooks 工具」验证',
+                ].indexed)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: 10.h),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 20.w,
+                          height: 20.w,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: context.colorScheme.primary.withValues(
+                              alpha: 0.12,
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              fontSize: 11.sp,
+                              fontWeight: FontWeight.w700,
+                              color: context.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: 10.w),
+                        Expanded(
+                          child: Text(
+                            step,
+                            style: TextStyle(fontSize: 13.sp, height: 1.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                SizedBox(height: 6.h),
+                _CodeBlock(
+                  code: '{\n'
+                      '  "mcpServers": {\n'
+                      '    "jsxposedx": {\n'
+                      '      "command": "node",\n'
+                      '      "args": [".../mcp-server.mjs"],\n'
+                      '      "env": { "JSX_WS_URL": "$wsUrl" }\n'
+                      '    }\n'
+                      '  }\n'
+                      '}',
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
+            title: '可用工具',
+            subtitle: '共 ${_tools.length} 个',
+            child: Column(
+              children: [
+                for (final t in _tools)
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 5.h),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 176.w,
+                          child: Text(
+                            t.$1,
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w600,
+                              color: context.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            t.$2,
+                            style: TextStyle(fontSize: 12.sp, height: 1.45),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
+            title: '协议方法',
+            subtitle: 'PC 端直接发 JSON 也能用',
+            child: _CodeBlock(
+              code: '{"type":"request","id":"r1","version":"1.0",\n'
+                  ' "method":"script.push",\n'
+                  ' "params":{"packageName":"com.example",\n'
+                  '           "name":"hook.js","content":"..."}}',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static const List<(String, String)> _tools = [
+    ('jsx_ping', '连通性检查，返回设备信息'),
+    ('jsx_capabilities', 'xposed / root / shell 能力位'),
+    ('jsx_projects', '已建项目列表'),
+    ('jsx_scripts', '脚本列表与启停状态'),
+    ('jsx_script_read', '读脚本源码'),
+    ('jsx_script_write', '写脚本（不启用）'),
+    ('jsx_script_push', '写 + 启用 + 重建快照'),
+    ('jsx_script_toggle', '启用 / 停用脚本'),
+    ('jsx_script_delete', '删除脚本'),
+    ('jsx_run', '拉起目标应用'),
+    ('jsx_app_restart', '强制重启目标应用'),
+    ('jsx_shell', 'root / shell 执行命令'),
+    ('jsx_console', '控制台 logcat 采集控制'),
+    ('jsx_logs', '拉历史日志'),
+    ('jsx_events', '设备主动推送的事件'),
+    ('jsx_scope', 'LSPosed 作用域增删查'),
+    ('jsx_hook_status', '注入状态汇总'),
+    ('jsx_diagnose', '「为什么没注入」诊断'),
+  ];
+
+  Future<String?> _readToken() async {
+    try {
+      final f = File(_tokenPath);
+      if (!await f.exists()) return '';
+      final p = await Process.run('su', ['-c', 'cat $_tokenPath']);
+      final v = (p.stdout as String).trim();
+      return v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 取所有非回环 IPv4，优先 192.168 / 10. / 172.
+  static List<String> _localIps() {
+    final out = <String>[];
+    try {
+      for (final nif in NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      )) {
+        for (final a in nif.addresses) {
+          if (a.isLoopback) continue;
+          out.add(a.address);
+        }
+      }
+    } catch (_) {}
+    int rank(String ip) {
+      if (ip.startsWith('192.168.')) return 0;
+      if (ip.startsWith('10.')) return 1;
+      if (ip.startsWith('172.')) return 2;
+      return 3;
+    }
+    out.sort((a, b) => rank(a).compareTo(rank(b)));
+    return out;
+  }
+}
+
+class _SectionCard extends StatelessWidget {
+  const _SectionCard({
+    required this.title,
+    this.subtitle,
+    required this.child,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.w700),
+          ),
+          if (subtitle != null) ...[
+            SizedBox(height: 2.h),
+            Text(
+              subtitle!,
+              style: TextStyle(fontSize: 11.5.sp, color: context.theme.hintColor),
+            ),
+          ],
+          SizedBox(height: 12.h),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.ok, required this.text});
+
+  final bool ok;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ok ? const Color(0xFF38B26D) : context.theme.hintColor;
+    return Row(
+      children: [
+        Container(
+          width: 8.w,
+          height: 8.w,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        SizedBox(width: 8.w),
+        Text(text, style: TextStyle(fontSize: 12.5.sp, color: color)),
+      ],
+    );
+  }
+}
+
+class _CopyRow extends StatelessWidget {
+  const _CopyRow({required this.label, required this.value, this.trailing});
+
+  final String label;
+  final String value;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+      decoration: BoxDecoration(
+        color: cs.surface.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(10.r),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 74.w,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 11.sp, color: context.theme.hintColor),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: TextStyle(
+                fontSize: 12.sp,
+                fontFamily: 'monospace',
+                height: 1.4,
+              ),
+            ),
+          ),
+          trailing ??
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.copy_rounded, size: 16.sp),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: value));
+                  ToastMessage.show('已复制');
+                },
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CodeBlock extends StatelessWidget {
+  const _CodeBlock({required this.code});
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(10.w),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(10.r),
+      ),
+      child: SelectableText(
+        code,
+        style: TextStyle(
+          fontSize: 11.5.sp,
+          fontFamily: 'monospace',
+          height: 1.55,
+        ),
+      ),
+    );
+  }
+}

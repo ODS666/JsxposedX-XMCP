@@ -1,5 +1,4 @@
 import 'package:JsxposedX/common/pages/toast.dart';
-import 'package:JsxposedX/common/widgets/app_bottom_sheet.dart';
 import 'package:JsxposedX/common/widgets/loading.dart';
 import 'package:JsxposedX/core/extensions/context_extensions.dart';
 import 'package:JsxposedX/core/providers/theme_provider.dart';
@@ -10,7 +9,6 @@ import 'package:JsxposedX/features/home/presentation/pages/tabs/settings_tab.dar
 import 'package:JsxposedX/features/home/presentation/providers/check_query_provider.dart';
 import 'package:JsxposedX/features/home/presentation/utils/update_check_helper.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/home_bottom_bar.dart';
-import 'package:JsxposedX/features/home/presentation/widgets/notice_bottom_sheet.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/select_app_sheet.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/update_check_dialog.dart';
 import 'package:JsxposedX/features/project/presentation/providers/project_action_provider.dart';
@@ -70,12 +68,9 @@ class HomePage extends HookConsumerWidget {
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
-        AppBottomSheet.show(
-          context: context,
-          title: context.l10n.notice,
-          child: const NoticeBottomSheet(),
-        );
 
+        // 原版这里会先弹「最新公告」（含赞助入口），已移除。
+        // 只保留版本更新检查，避免一进首页就被弹窗打断。
         Future.microtask(() async {
           try {
             final localBuildNumber = versionCode.value > 0

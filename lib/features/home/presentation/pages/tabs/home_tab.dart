@@ -4,14 +4,14 @@ import 'package:JsxposedX/common/widgets/loading.dart';
 import 'package:JsxposedX/common/widgets/ref_error.dart';
 import 'package:JsxposedX/core/extensions/context_extensions.dart';
 import 'package:JsxposedX/core/providers/status_management_provider.dart';
+import 'package:JsxposedX/core/routes/routes/home_route.dart';
 import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
-import 'package:JsxposedX/core/utils/url_helper.dart';
-import 'package:JsxposedX/features/frida/presentation/providers/frida_query_provider.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/activation_card.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/info_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 /// 首页 Tab
@@ -22,10 +22,6 @@ class HomeTab extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isRootAsync = ref.watch(isRootProvider);
     final isHookAsync = ref.watch(isHookProvider);
-    final isFridaAsync = ref.watch(isFridaProvider);
-    final isZygiskModuleInstalledAsync = ref.watch(
-      isZygiskModuleInstalledProvider,
-    );
     // LSPosed service is sometimes bound a bit later than app startup.
     // Keep refreshing hook status for a short window until it turns true.
     useEffect(() {
@@ -69,73 +65,25 @@ class HomeTab extends HookConsumerWidget {
                 loading: () => const Loading(),
               ),
               SizedBox(height: 8.h),
-              isFridaAsync.when(
-                data: (isFrida) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      ActivationCard(
-                        isActivated: isFrida.status,
-                        title: 'Frida',
-                        subTitle: switch (isFrida.type) {
-                          0 => context.l10n.fridaInitAbnormal,
-                          1 => null,
-                          -1 => context.l10n.fridaNotInstalledShort,
-                          _ => context.l10n.fridaUnknown,
-                        },
-                      ),
-
-                      isZygiskModuleInstalledAsync.when(
-                        data: (isZygiskModuleInstalled) {
-                          if (isZygiskModuleInstalled) {
-                            return SizedBox();
-                          } else {
-                            return Padding(
-                              padding: EdgeInsets.only(right: 10.w, top: 6.h),
-                              child: TextButton(
-                                onPressed: () => UrlHelper.openUrlInBrowser(
-                                  url:
-                                      "https://www.yuque.com/ababa-haoqq/hake3e/ts43ti2b0a0n52cw?singleDoc",
-                                ),
-                                child: Text(
-                                  context.isChinese
-                                      ? "下载Magisk模块"
-                                      : "Download module for Magisk",
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                        error: (error, stack) => RefError(
-                          onRetry: () =>
-                              ref.invalidate(isZygiskModuleInstalledProvider),
-                        ),
-                        loading: () => const Loading(),
-                      ),
-                    ],
-                  );
-                },
-                error: (error, stack) =>
-                    RefError(onRetry: () => ref.invalidate(isFridaProvider)),
-                loading: () => const Loading(),
-              ),
-              SizedBox(height: 8.h),
               ValueListenableBuilder<int>(
                 valueListenable:
                     AndroidDesktopBridgeServer.instance.clientCount,
                 builder: (context, count, _) {
                   final connected = count > 0;
-                  return ActivationCard(
-                    isActivated: connected,
-                    title: context.l10n.homeDesktopCardTitle,
-                    statusText: connected
-                        ? context.l10n.desktopConnectionConnected
-                        : context.l10n.desktopConnectionDisconnected,
-                    statusIcon: Icons.laptop_mac_rounded,
-                    accentColor: connected ? const Color(0xFF38B26D) : null,
-                    subTitle: connected
-                        ? context.l10n.homeDesktopCardDeviceCount(count)
-                        : context.l10n.homeDesktopCardDisconnected,
+                  return GestureDetector(
+                    onTap: () => context.push(HomeRoute.mcpGuide),
+                    child: ActivationCard(
+                      isActivated: connected,
+                      title: 'MCP',
+                      statusText: connected
+                          ? context.l10n.desktopConnectionConnected
+                          : context.l10n.desktopConnectionDisconnected,
+                      statusIcon: Icons.hub_rounded,
+                      accentColor: connected ? const Color(0xFF38B26D) : null,
+                      subTitle: connected
+                          ? context.l10n.homeDesktopCardDeviceCount(count)
+                          : 'Tap to view setup',
+                    ),
                   );
                 },
               ),

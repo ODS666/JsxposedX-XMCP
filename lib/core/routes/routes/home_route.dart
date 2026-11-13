@@ -3,6 +3,7 @@ import 'package:JsxposedX/core/models/app_info.dart';
 import 'package:JsxposedX/features/home/presentation/pages/desktop_home_page.dart';
 import 'package:JsxposedX/features/so_analysis/presentation/pages/so_analysis_page.dart';
 import 'package:JsxposedX/features/home/presentation/pages/home_page.dart';
+import 'package:JsxposedX/features/mcp/presentation/pages/mcp_guide_page.dart';
 import 'package:JsxposedX/features/project/presentation/pages/crypto/crypto_audit_js_editor_page.dart';
 import 'package:JsxposedX/features/project/presentation/pages/crypto/crypto_audit_log_page.dart';
 import 'package:JsxposedX/features/frida/presentation/pages/frida_api_manual_page.dart';
@@ -27,6 +28,7 @@ class HomeRoute {
   static const home = '/home';
 
   static const quickFunctions = '/quickFunctions';
+  static const mcpGuide = '/mcpGuide';
   static const xposedProject = '/xposedProject/:packageName';
   static const xposedEditor = '/xposedEditor/:packageName';
   static const xposedVisualEditor = '/xposedVisualEditor/:packageName';
@@ -85,6 +87,10 @@ List<GoRoute> homeRoutes = [
       final app = state.extra as AppInfo;
       return QuickFunctionsPage(app: app);
     },
+  ),
+  GoRoute(
+    path: HomeRoute.mcpGuide,
+    builder: (context, state) => const McpGuidePage(),
   ),
   GoRoute(
     path: HomeRoute.xposedProject,

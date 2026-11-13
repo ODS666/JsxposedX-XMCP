@@ -19,7 +19,6 @@ import 'package:JsxposedX/features/home/presentation/providers/desktop_locale_pr
 import 'package:JsxposedX/features/home/presentation/providers/desktop_logs_provider.dart';
 import 'package:JsxposedX/features/home/presentation/providers/desktop_theme_provider.dart';
 import 'package:JsxposedX/features/home/presentation/utils/update_check_helper.dart';
-import 'package:JsxposedX/features/home/presentation/widgets/notice_bottom_sheet.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/update_check_dialog.dart';
 import 'package:JsxposedX/features/frida/presentation/constants/frida_prompts.dart';
 import 'package:JsxposedX/features/xposed/presentation/constants/jsxposed_prompts.dart';
@@ -64,11 +63,6 @@ class DesktopHomePage extends HookConsumerWidget {
     useEffect(() {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!context.mounted) return;
-        await AppBottomSheet.show<void>(
-          context: context,
-          title: context.l10n.notice,
-          child: const NoticeBottomSheet(),
-        );
         if (context.mounted) {
           await _checkDesktopUpdate(context, ref, showLatestResult: false);
         }
@@ -391,152 +385,53 @@ class _DesktopSettingsView extends HookConsumerWidget {
     );
   }
 
-  /// 社区 / 关注作者 / 关于，沿用手机端设置里的引流内容
+  /// MCP 接入（替代原版的社区/关注作者/关于引流区）
   List<Widget> _buildPromotionSections(
     BuildContext context,
     ColorScheme colorScheme,
   ) {
-    final l10n = context.l10n;
     return [
       Text(
-        l10n.desktopSettingsCommunity,
+        'MCP',
         style: Theme.of(context).textTheme.titleSmall,
       ),
       const SizedBox(height: 8),
       Material(
         color: colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(8),
-        child: Column(
-          children: [
-            ListTile(
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: CacheImage(imageUrl: AssetsConstants.muxue, size: 32),
-              ),
-              title: Text(l10n.desktopSettingsCommunityForum),
-              subtitle: Text(l10n.desktopSettingsCommunityDescription),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoForumUrl),
-            ),
-            Divider(height: 1, color: colorScheme.outlineVariant),
-            ListTile(
-              leading: const Icon(Icons.forum_outlined),
-              title: Text(l10n.desktopSettingsOfficialMirror),
-              subtitle: const Text(_promoForumHost),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoForumUrl),
-            ),
-            Divider(height: 1, color: colorScheme.outlineVariant),
-            ListTile(
-              leading: const Icon(Icons.chat_bubble_outline),
-              title: Text(l10n.desktopSettingsJoinDiscord),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoDiscordUrl),
-            ),
-            Divider(height: 1, color: colorScheme.outlineVariant),
-            ListTile(
-              leading: const Icon(Icons.groups_outlined),
-              title: Text(l10n.desktopSettingsJoinQQGroup),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoQqGroupUrl),
-            ),
-            Divider(height: 1, color: colorScheme.outlineVariant),
-            ListTile(
-              leading: const Icon(Icons.bug_report_outlined),
-              title: Text(l10n.desktopSettingsTargetRange),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () =>
-                  UrlHelper.openUrlInBrowser(url: _promoTargetRangeUrl),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 24),
-      Text(
-        l10n.desktopSettingsFollowAuthor,
-        style: Theme.of(context).textTheme.titleSmall,
-      ),
-      const SizedBox(height: 8),
-      Material(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
-        child: Column(
-          children: [
-            for (final link in _promoCreatorLinks) ...[
-              ListTile(
-                leading: SizedBox.square(
-                  dimension: 32,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: CacheImage(
-                        imageUrl: link.iconUrl,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                ),
-                title: Text(link.title),
-                subtitle: Text(l10n.desktopSettingsMorePlatforms),
-                trailing: const Icon(Icons.open_in_new),
-                onTap: () => UrlHelper.openUrlInBrowser(url: link.url),
-              ),
-              Divider(height: 1, color: colorScheme.outlineVariant),
-            ],
-            ListTile(
-              leading: const Icon(Icons.qr_code_rounded),
-              title: Text(l10n.desktopSettingsWechat),
-              trailing: const Icon(Icons.chevron_right),
-              // 与手机端一致，弹窗展示公众号二维码
-              onTap: () => _showWechatDialog(context),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 24),
-      Text(
-        l10n.desktopSettingsAbout,
-        style: Theme.of(context).textTheme.titleSmall,
-      ),
-      const SizedBox(height: 8),
-      Material(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.public_outlined),
-              title: Text(l10n.desktopSettingsOfficialSite),
-              subtitle: Text(l10n.desktopSettingsOfficialSiteHint),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoProjectUrl),
-            ),
-            Divider(height: 1, color: colorScheme.outlineVariant),
-            ListTile(
-              leading: const Icon(Icons.code_rounded),
-              title: Text(l10n.desktopSettingsRepository),
-              subtitle: const Text('GitHub'),
-              trailing: const Icon(Icons.open_in_new),
-              onTap: () => UrlHelper.openUrlInBrowser(url: _promoRepositoryUrl),
-            ),
-          ],
+        child: ListTile(
+          leading: const Icon(Icons.hub_rounded),
+          title: const Text('MCP 接入'),
+          subtitle: const Text('让电脑端 agent 通过局域网调用本机能力'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _showMcpInfo(context),
         ),
       ),
     ];
   }
 
-  /// 与手机端一致，弹窗展示公众号二维码
-  Future<void> _showWechatDialog(BuildContext context) {
+  /// MCP 连接信息（桌面端没有 8765 服务，这里给出手机上要做的步骤）
+  Future<void> _showMcpInfo(BuildContext context) {
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(context.l10n.desktopSettingsWechat),
+        title: const Text('MCP 接入'),
         content: SizedBox(
-          width: 380,
-          child: AspectRatio(
-            aspectRatio: 1885 / 624,
-            child: Image.asset(AssetsConstants.wx, fit: BoxFit.contain),
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Text('1. 手机装上本应用，打开后通知栏会常驻「JsxposedX 桥接服务」'),
+                SizedBox(height: 8),
+                Text('2. 手机与电脑连同一个 WiFi'),
+                SizedBox(height: 8),
+                Text('3. 在手机「设置 → MCP 接入」里查看局域网地址与可用工具'),
+                SizedBox(height: 8),
+                Text('4. 电脑端用 mcp-server.mjs 连 ws://<手机IP>:8765'),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -550,57 +445,6 @@ class _DesktopSettingsView extends HookConsumerWidget {
   }
 }
 
-/// PC 端设置页的引流外链，与手机端设置保持一致
-const String _promoForumHost = 'muxueai.pro';
-const String _promoForumUrl = 'https://muxueai.pro';
-const String _promoDiscordUrl = 'https://discord.gg/sUHbq6jHeZ';
-const String _promoQqGroupUrl =
-    'https://qun.qq.com/universal-share/share?ac=1&authKey=CoeFZQRhWhCHjLTPhZC%2BVcCSkHb431ulekylEVq8Cy9g%2FF9nNwzaak3lrpzPmez4&busi_data=eyJncm91cENvZGUiOiIzMzUwNDc4MzQiLCJ0b2tlbiI6IjhkekxXRklPcU9nNCtLbnhQM3FjeWFOT3VnTW5SY2E2ZVNYL25Fdjc5dlI1a1ZVMTlsYUtwbzNRblo2R01xOXMiLCJ1aW4iOiIzMTEzMTQzNjY2In0%3D&data=_T2_0SMUSubLMt0YcN1MGZJF9zB2cR1tByzZ7-nin-3yDQ_QIxc9UfAHGCD4I5pkd1bunaTW6aZqZ3NmHeepJg&svctype=4&tempid=h5_group_info';
-const String _promoTargetRangeUrl =
-    'https://pan.xunlei.com/s/VOodpELVGUCsmDw41eT_cxBaA1?pwd=2x75';
-const String _promoProjectUrl = 'https://jsxposed.org';
-const String _promoRepositoryUrl = 'https://github.com/dugongzi/JsxposedX';
-
-const List<_PromoLink> _promoCreatorLinks = [
-  _PromoLink(
-    title: 'Facebook',
-    url: 'https://www.facebook.com/share/16nAHDLhAp/?mibextid=wwXIfr',
-    iconUrl: AssetsConstants.facebook,
-  ),
-  _PromoLink(
-    title: 'TikTok',
-    url: 'https://www.tiktok.com/@wanfengd?_r=1&_t=ZP-94YMtmcFzAN',
-    iconUrl: AssetsConstants.tiktok,
-  ),
-  _PromoLink(
-    title: '抖音',
-    url: 'https://v.douyin.com/hgm3ny4eehs/',
-    iconUrl: AssetsConstants.tiktok,
-  ),
-  _PromoLink(
-    title: '哔哩哔哩',
-    url: 'https://b23.tv/wIvEf06',
-    iconUrl: AssetsConstants.blbl,
-  ),
-  _PromoLink(
-    title: 'YouTube',
-    url:
-        'https://youtube.com/channel/UCXH3m2W67bwMDBsTRibagmw?si=i1kwAbgOMrY3gtKE',
-    iconUrl: AssetsConstants.youtube,
-  ),
-];
-
-class _PromoLink {
-  const _PromoLink({
-    required this.title,
-    required this.url,
-    required this.iconUrl,
-  });
-
-  final String title;
-  final String url;
-  final String iconUrl;
-}
 
 class _DesktopWorkbenchView extends HookConsumerWidget {
   const _DesktopWorkbenchView();
