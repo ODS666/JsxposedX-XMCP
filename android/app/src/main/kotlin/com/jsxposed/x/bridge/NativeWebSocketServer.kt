@@ -3,6 +3,9 @@ package com.jsxposed.x.bridge
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import fi.iki.elonen.NanoHTTPD
+import fi.iki.elonen.NanoHTTPD.IHTTPSession
+import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoWSD
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
@@ -37,6 +40,24 @@ class NativeWebSocketServer(
         }
     // 与 lib/core/transport/jsxposed_protocol.dart 的 jsxposedProtocolVersion = '1.0' 对齐
     private val jsxposedVersion = "1.0"
+
+    /**
+     * MCP over HTTP：/mcp 端点。
+     *
+     * NanoWSD 继承自 NanoHTTPD，WebSocket 升级请求会先经过 serve()。
+     * 这里只拦 /mcp 路径，其余（含 WS 升级）原样交回父类，
+     * 所以同一个 8765 端口同时支持：
+     *   ws://ip:8765            （旧客户端 / 事件推送）
+     *   http://ip:8765/mcp      （MCP streamable-http，客户端只填 URL）
+     */
+    private val mcpHttp by lazy {
+        McpHttpHandler(requestHandler, deviceInfo, jsxToken)
+    }
+
+    override fun serve(session: IHTTPSession): Response {
+        mcpHttp.handle(session)?.let { return it }
+        return super.serve(session)
+    }
 
     override fun openWebSocket(handshake: IHTTPSession): WebSocket {
         return BridgeWebSocket(handshake)

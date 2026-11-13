@@ -46,26 +46,27 @@ class McpGuidePage extends HookConsumerWidget {
     final wsUrl = 'ws://$host:$jsxposedWebSocketPort';
     final ipList = ips.value;
 
-    // 三种连接方式，每种都生成完整可粘贴的 JSON
+    // HTTP 直连：客户端只填一个 URL，不需要电脑上跑任何脚本
+    final httpUrl = 'http://$host:$jsxposedWebSocketPort/mcp';
     final variants = <_ConnVariant>[
       _ConnVariant(
-        label: '局域网',
-        url: wsUrl,
-        json: _buildConfigJson(wsUrl),
+        label: '局域网 HTTP',
+        url: httpUrl,
+        json: _buildHttpConfigJson(httpUrl),
       ),
       _ConnVariant(
         label: 'USB 转发',
-        url: 'ws://127.0.0.1:8765',
-        json: _buildConfigJson(
-          'ws://127.0.0.1:8765',
+        url: 'http://127.0.0.1:8765/mcp',
+        json: _buildHttpConfigJson(
+          'http://127.0.0.1:8765/mcp',
           comment: '先执行 adb forward tcp:8765 tcp:8765',
         ),
       ),
       if ((token.value ?? '').isNotEmpty)
         _ConnVariant(
           label: '带鉴权',
-          url: wsUrl,
-          json: _buildConfigJson(wsUrl, tokenValue: token.value),
+          url: httpUrl,
+          json: _buildHttpConfigJson(httpUrl, tokenValue: token.value),
         ),
     ];
 
@@ -104,12 +105,10 @@ class McpGuidePage extends HookConsumerWidget {
                   ),
                   SizedBox(height: 12.h),
                 ],
-                _CopyRow(label: 'WebSocket', value: wsUrl),
+                // MCP 主入口：HTTP（客户端只填这个）
+                _CopyRow(label: 'MCP (HTTP)', value: 'http://$host:$jsxposedWebSocketPort/mcp'),
                 SizedBox(height: 8.h),
-                _CopyRow(
-                  label: '环境变量',
-                  value: 'JSX_WS_URL=$wsUrl',
-                ),
+                _CopyRow(label: 'WebSocket', value: wsUrl),
                 if (ipList.isEmpty) ...[
                   SizedBox(height: 10.h),
                   Text(
@@ -197,7 +196,7 @@ class McpGuidePage extends HookConsumerWidget {
           SizedBox(height: 14.h),
           _SectionCard(
             title: '一键复制配置',
-            subtitle: '粘贴进 Claude Desktop / Cursor / Trae 即可，无需手改',
+            subtitle: 'HTTP 直连，客户端只填 URL，无需电脑端脚本',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -266,8 +265,8 @@ class McpGuidePage extends HookConsumerWidget {
                       SizedBox(width: 8.w),
                       Expanded(
                         child: Text(
-                          '电脑端把 mcp-server.mjs 的 JSX_WS_URL 设成 auto，'
-                          '会自动用 mDNS 找设备 —— 手机换 IP 也不用改配置。',
+                          'HTTP 直连：客户端只填 url，电脑上不用装 node、'
+                          '不用跑脚本。换 IP 只改 JSON 里这一行。',
                           style: TextStyle(fontSize: 11.5.sp, height: 1.5),
                         ),
                       ),
@@ -436,6 +435,28 @@ class McpGuidePage extends HookConsumerWidget {
     ('jsx_tunnel', '内网穿透：状态/模板/保存/启停'),
     ('jsx_diagnose', '「为什么没注入」诊断'),
   ];
+
+  /// HTTP 模式的客户端配置：只有 url，没有 command/args
+  String _buildHttpConfigJson(
+    String url, {
+    String? comment,
+    String? tokenValue,
+  }) {
+    final sb = StringBuffer();
+    if (comment != null) sb.writeln('// $comment');
+    sb.writeln('{');
+    sb.writeln('  "mcpServers": {');
+    sb.writeln('    "jsxposedx": {');
+    sb.writeln('      "type": "streamable-http",');
+    sb.writeln('      "url": "$url"');
+    if (tokenValue != null && tokenValue.isNotEmpty) {
+      sb.writeln('      ,"headers": { "Authorization": "Bearer $tokenValue" }');
+    }
+    sb.writeln('    }');
+    sb.writeln('  }');
+    sb.write('}');
+    return sb.toString();
+  }
 
   /// 生成可直接粘进 MCP 客户端的 JSON
   String _buildConfigJson(
