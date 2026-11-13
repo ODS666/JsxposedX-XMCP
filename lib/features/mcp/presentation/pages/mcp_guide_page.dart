@@ -23,20 +23,27 @@ class McpGuidePage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ips = useMemoized(_localIps, const []);
-    final selectedIp = useState<String?>(ips.isEmpty ? null : ips.first);
+    final ips = useState<List<String>>(const []);
+    final selectedIp = useState<String?>(null);
     final token = useState<String?>('');
     final showToken = useState(false);
 
     useEffect(() {
-      _readToken().then((v) {
-        if (context.mounted) token.value = v;
+      var alive = true;
+      _localIps().then((v) {
+        if (!alive) return;
+        ips.value = v;
+        selectedIp.value = v.isEmpty ? null : v.first;
       });
-      return null;
+      _readToken().then((v) {
+        if (alive) token.value = v;
+      });
+      return () => alive = false;
     }, const []);
 
     final host = selectedIp.value ?? '127.0.0.1';
     final wsUrl = 'ws://$host:$jsxposedWebSocketPort';
+    final ipList = ips.value;
 
     return Scaffold(
       appBar: AppBar(title: const Text('MCP 接入')),
@@ -57,7 +64,7 @@ class McpGuidePage extends HookConsumerWidget {
                   ),
                 ),
                 SizedBox(height: 12.h),
-                if (ips.length > 1) ...[
+                if (ipList.length > 1) ...[
                   DropdownButtonFormField<String>(
                     value: selectedIp.value,
                     decoration: const InputDecoration(
@@ -66,7 +73,7 @@ class McpGuidePage extends HookConsumerWidget {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      for (final ip in ips)
+                      for (final ip in ipList)
                         DropdownMenuItem(value: ip, child: Text(ip)),
                     ],
                     onChanged: (v) => selectedIp.value = v,
@@ -79,7 +86,7 @@ class McpGuidePage extends HookConsumerWidget {
                   label: '环境变量',
                   value: 'JSX_WS_URL=$wsUrl',
                 ),
-                if (ips.isEmpty) ...[
+                if (ipList.isEmpty) ...[
                   SizedBox(height: 10.h),
                   Text(
                     '没有取到局域网地址，请确认已连 WiFi。也可用 USB 转发：\n'
@@ -310,13 +317,15 @@ class McpGuidePage extends HookConsumerWidget {
   }
 
   /// 取所有非回环 IPv4，优先 192.168 / 10. / 172.
-  static List<String> _localIps() {
+  /// 注意 NetworkInterface.list() 是异步的（返回 Future）。
+  static Future<List<String>> _localIps() async {
     final out = <String>[];
     try {
-      for (final nif in NetworkInterface.list(
+      final nifs = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLoopback: false,
-      )) {
+      );
+      for (final nif in nifs) {
         for (final a in nif.addresses) {
           if (a.isLoopback) continue;
           out.add(a.address);
