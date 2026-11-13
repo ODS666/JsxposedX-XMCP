@@ -54,8 +54,37 @@ class FrpcDownloader(private val context: Context) {
         }
     }
 
-    fun isInstalled(): Boolean =
-        su("[ -x $TARGET ] && echo yes").contains("yes")
+    /**
+     * 检测二进制是否已就位（不要求可执行，存在即算）。
+     * 与 FrpTunnel.isBinaryInstalled 保持一致的多路径探测。
+     */
+    fun isInstalled(): Boolean = findInstalled() != null
+
+    private val CANDIDATES = listOf(
+        TARGET,
+        "$DIR/frpc-arm64",
+        "/data/local/tmp/frpc",
+        "/data/adb/frpc",
+    )
+
+    fun findInstalled(): String? {
+        for (p in CANDIDATES) {
+            if (su("[ -f '$p' ] && echo yes").contains("yes")) {
+                // 补执行权限
+                if (!su("[ -x '$p' ] && echo yes").contains("yes")) {
+                    su("chmod 755 '$p' 2>/dev/null")
+                }
+                return p
+            }
+        }
+        return null
+    }
+
+    /** root 是否可用（su 能跑通） */
+    fun hasRoot(): Boolean {
+        val r = su("id 2>/dev/null")
+        return r.contains("uid=0")
+    }
 
     /**
      * 下载并安装。返回进度回调给 UI。
@@ -65,8 +94,21 @@ class FrpcDownloader(private val context: Context) {
         onProgress: ((Long, Long) -> Unit)? = null,
         onLog: ((String) -> Unit)? = null,
     ): Map<String, Any?> {
-        if (isInstalled()) {
-            return mapOf("installed" to true, "alreadyInstalled" to true, "path" to TARGET)
+        findInstalled()?.let {
+            return mapOf(
+                "installed" to true,
+                "alreadyInstalled" to true,
+                "path" to it,
+            )
+        }
+
+        // 没 root 根本写不进 /data/local/tmp/jsx-frpc（并且 su 会卡住等待弹窗）
+        if (!hasRoot()) {
+            return mapOf(
+                "installed" to false,
+                "reason" to "NO_ROOT",
+                "hint" to "需要 root 权限写入 $TARGET；请在 Magisk/KernelSU 里给本应用授权",
+            )
         }
 
         val tmpZip = File(context.cacheDir, "frpc-download.zip")

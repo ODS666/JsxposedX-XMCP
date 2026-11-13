@@ -135,8 +135,52 @@ class FrpTunnel(private val context: Context) {
 
     // ---------------- 进程 ----------------
 
-    fun isBinaryInstalled(): Boolean =
-        su("[ -x $BIN_PATH ] && echo yes").contains("yes")
+    /**
+     * frpc 的候选路径，按优先级排列。
+     * 用户手动 push 时可能放在任意位置，这里多认几个常见目录。
+     */
+    private val BIN_CANDIDATES = listOf(
+        BIN_PATH,                                  // 标准位置
+        "$DIR/frpc-arm64",                         // 带架构后缀
+        "/data/local/tmp/frpc",                    // 直接放 tmp
+        "/data/adb/frpc",                          // Magisk 目录
+        "/system/bin/frpc",                        // 系统目录
+        "/data/local/tmp/jsx-frpc/frpc-linux-arm64",
+    )
+
+    /** 找到第一个存在的 frpc 路径（不要求可执行） */
+    fun findBinary(): String? {
+        for (path in BIN_CANDIDATES) {
+            if (su("[ -f '$path' ] && echo yes").contains("yes")) return path
+        }
+        return null
+    }
+
+    /**
+     * 检测是否可用。
+     *
+     * 注意：原实现用 `[ -x ]`，用户手动 push 但没 chmod 时会误判为「未安装」，
+     * 于是 UI 一直提示下载。这里改成：
+     *   1. 只要文件存在就算「已安装」
+     *   2. 顺便自动补 chmod 755（失败也不影响判定）
+     */
+    fun isBinaryInstalled(): Boolean {
+        val path = findBinary() ?: return false
+        // 尝试修复执行权限（幂等，失败无害）
+        if (!su("[ -x '$path' ] && echo yes").contains("yes")) {
+            su("chmod 755 '$path' 2>/dev/null")
+        }
+        return true
+    }
+
+    /** 当前实际使用的二进制路径 */
+    fun binaryPath(): String = findBinary() ?: BIN_PATH
+
+    /** 是否可执行（给 UI 显示细节用） */
+    fun isBinaryExecutable(): Boolean {
+        val path = findBinary() ?: return false
+        return su("[ -x '$path' ] && echo yes").contains("yes")
+    }
 
     fun isRunning(): Boolean {
         val pid = su("cat $PID_PATH 2>/dev/null").trim()
@@ -165,7 +209,8 @@ class FrpTunnel(private val context: Context) {
         }
 
         su("mkdir -p $DIR")
-        su("nohup $BIN_PATH -c $cfg > $LOG_PATH 2>&1 & echo \$! > $PID_PATH")
+        val bin = binaryPath()
+        su("nohup $bin -c $cfg > $LOG_PATH 2>&1 & echo \$! > $PID_PATH")
         Thread.sleep(1800)
 
         val running = isRunning()
@@ -203,6 +248,7 @@ class FrpTunnel(private val context: Context) {
 
         return mapOf(
             "binaryInstalled" to isBinaryInstalled(),
+            "binaryExecutable" to isBinaryExecutable(),
             "configSaved" to (cfg != null),
             "configPath" to cfg,
             "format" to when (cfg) {
@@ -215,7 +261,7 @@ class FrpTunnel(private val context: Context) {
             "endpoint" to parseEndpoint(content),
             "autoStart" to isAutoStart(),
             "addresses" to listOfNotNull(parseEndpoint(content)),
-            "binaryPath" to BIN_PATH,
+            "binaryPath" to binaryPath(),
             "logTail" to log.takeLast(2000),
         )
     }

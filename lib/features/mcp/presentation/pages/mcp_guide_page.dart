@@ -722,7 +722,11 @@ useCompression = false""";
     busy.value = true;
     ToastMessage.show('开始下载 frpc（约 6MB）…');
     try {
-      final r = await _tunnelCall({'action': 'installFrpc'});
+      // 下载 6MB + 解压 + 分块推 root 目录，慢的话要一两分钟
+      final r = await _tunnelCall(
+        {'action': 'installFrpc'},
+        timeout: const Duration(minutes: 5),
+      );
       if (r == null) {
         ToastMessage.show('下载失败：服务未响应');
         return;
@@ -743,10 +747,14 @@ useCompression = false""";
   }
 
   /// 通用隧道调用：action + 额外参数
-  Future<Map<String, dynamic>?> _tunnelCall(Map<String, dynamic> args) async {
+  Future<Map<String, dynamic>?> _tunnelCall(
+    Map<String, dynamic> args, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
     try {
       final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 6);
+        ..connectionTimeout = timeout
+        ..idleTimeout = timeout;
       final req = await client.postUrl(Uri.parse(_localMcpUrl));
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({
