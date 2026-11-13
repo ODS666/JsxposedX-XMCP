@@ -33,6 +33,7 @@ class McpExtras(private val context: Context) {
     private val project = Project(context)
     private val pinia = Pinia(context)
     private val frp = FrpTunnel(context)
+    private val frpcDl = FrpcDownloader(context)
 
     fun handle(method: String, params: Map<String, Any?>?): Map<String, Any?>? = when (method) {
         "device.network" -> success(networkInfo())
@@ -55,6 +56,12 @@ class McpExtras(private val context: Context) {
             success(mapOf("autoStart" to on))
         }
         "tunnel.autoStart" -> success(frp.autoStartIfEnabled())
+        "tunnel.installFrpc" -> success(frpcDl.install())
+        "tunnel.checkFrpc" -> success(mapOf(
+            "installed" to frpcDl.isInstalled(),
+            "version" to FrpcDownloader.VERSION,
+            "downloadUrl" to FrpcDownloader.DOWNLOAD_URL,
+        ))
         "tunnel.importConfig" -> {
             val content = requireString(params, "content")
             val saved = frp.saveConfig(content)

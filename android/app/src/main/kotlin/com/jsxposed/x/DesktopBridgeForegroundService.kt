@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.jsxposed.x.bridge.NativeConsoleCenter
 import com.jsxposed.x.bridge.NativeLogHistory
 import com.jsxposed.x.bridge.NativeShellSession
+import com.jsxposed.x.bridge.FrpTunnel
 import com.jsxposed.x.bridge.McpExtras
 import com.jsxposed.x.bridge.MdnsAdvertiser
 import com.jsxposed.x.bridge.McpTools

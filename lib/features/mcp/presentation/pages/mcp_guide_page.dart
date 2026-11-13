@@ -31,6 +31,7 @@ class McpGuidePage extends HookConsumerWidget {
     final showToken = useState(false);
     // 内网穿透状态：null = 还没读到
     final tunnel = useState<Map<String, dynamic>?>(null);
+    final downloading = useState(false);
 
     useEffect(() {
       var alive = true;
@@ -357,6 +358,72 @@ class McpGuidePage extends HookConsumerWidget {
                 SizedBox(height: 10.h),
                 _CodeBlock(code: _tunnelTemplate),
                 SizedBox(height: 10.h),
+                // frpc 二进制状态 + 一键下载
+                if (tunnel.value?['binaryInstalled'] != true)
+                  Container(
+                    margin: EdgeInsets.only(bottom: 10.h),
+                    padding: EdgeInsets.all(10.w),
+                    decoration: BoxDecoration(
+                      color: context.colorScheme.errorContainer.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10.r),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.warning_amber_rounded,
+                                size: 16.sp, color: context.colorScheme.error),
+                            SizedBox(width: 6.w),
+                            Expanded(
+                              child: Text(
+                                '缺少 frpc 二进制（内网穿透必需）',
+                                style: TextStyle(
+                                  fontSize: 12.sp,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 8.h),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              onPressed: downloading.value
+                                  ? null
+                                  : () => _downloadFrpc(tunnel),
+                              icon: downloading.value
+                                  ? SizedBox(
+                                      width: 13.w,
+                                      height: 13.w,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: context.colorScheme.onPrimary,
+                                      ),
+                                    )
+                                  : Icon(Icons.download_rounded, size: 15.sp),
+                              label: Text(
+                                downloading.value ? '下载中…' : '下载 frpc',
+                                style: TextStyle(fontSize: 12.sp),
+                              ),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                            SizedBox(width: 8.w),
+                            Text(
+                              '约 6MB，来自本项目 Release',
+                              style: TextStyle(
+                                fontSize: 10.5.sp,
+                                color: context.theme.hintColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 Row(
                   children: [
                     FilledButton.icon(
@@ -644,6 +711,32 @@ useCompression = false""";
       await resp.drain<void>();
       client.close();
     } catch (_) {}
+  }
+
+  /// 下载 frpc 并安装到 /data/local/tmp/jsx-frpc/frpc
+  Future<void> _downloadFrpc(ValueNotifier<Map<String, dynamic>?> state) async {
+    if (downloading.value) return;
+    downloading.value = true;
+    ToastMessage.show('开始下载 frpc（约 6MB）…');
+    try {
+      final r = await _tunnelCall({'action': 'installFrpc'});
+      if (r == null) {
+        ToastMessage.show('下载失败：服务未响应');
+        return;
+      }
+      if (r['installed'] == true) {
+        ToastMessage.show('frpc 已安装');
+        await _refreshTunnel(state);
+        // 装好就顺手启动
+        await _tunnelCall({'action': 'start'});
+        await _refreshTunnel(state);
+      } else {
+        final reason = r['reason'] ?? 'UNKNOWN';
+        ToastMessage.show('安装失败：$reason');
+      }
+    } finally {
+      downloading.value = false;
+    }
   }
 
   /// 通用隧道调用：action + 额外参数

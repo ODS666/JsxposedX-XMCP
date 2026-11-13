@@ -159,6 +159,8 @@ class McpHttpHandler(
                 "stop" -> "tunnel.stop"
                 "setAutoStart" -> "tunnel.setAutoStart"
                 "autoStart" -> "tunnel.autoStart"
+                "installFrpc" -> "tunnel.installFrpc"
+                "checkFrpc" -> "tunnel.checkFrpc"
                 else -> "tunnel.status"
             }
             "jsx_scope" -> when (args["action"] as? String) {

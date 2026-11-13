@@ -203,7 +203,7 @@ class FrpTunnel(private val context: Context) {
 
         return mapOf(
             "binaryInstalled" to isBinaryInstalled(),
-            "configSaved" to cfg != null,
+            "configSaved" to (cfg != null),
             "configPath" to cfg,
             "format" to when (cfg) {
                 TOML_PATH -> "toml"
