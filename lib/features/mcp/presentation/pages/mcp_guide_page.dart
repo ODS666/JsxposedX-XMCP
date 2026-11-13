@@ -392,7 +392,7 @@ class McpGuidePage extends HookConsumerWidget {
                             FilledButton.icon(
                               onPressed: downloading.value
                                   ? null
-                                  : () => _downloadFrpc(tunnel),
+                                  : () => _downloadFrpc(tunnel, downloading),
                               icon: downloading.value
                                   ? SizedBox(
                                       width: 13.w,
@@ -714,9 +714,12 @@ useCompression = false""";
   }
 
   /// 下载 frpc 并安装到 /data/local/tmp/jsx-frpc/frpc
-  Future<void> _downloadFrpc(ValueNotifier<Map<String, dynamic>?> state) async {
-    if (downloading.value) return;
-    downloading.value = true;
+  Future<void> _downloadFrpc(
+    ValueNotifier<Map<String, dynamic>?> state,
+    ValueNotifier<bool> busy,
+  ) async {
+    if (busy.value) return;
+    busy.value = true;
     ToastMessage.show('开始下载 frpc（约 6MB）…');
     try {
       final r = await _tunnelCall({'action': 'installFrpc'});
@@ -735,7 +738,7 @@ useCompression = false""";
         ToastMessage.show('安装失败：$reason');
       }
     } finally {
-      downloading.value = false;
+      busy.value = false;
     }
   }
 
