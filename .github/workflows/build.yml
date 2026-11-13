@@ -148,20 +148,16 @@ jobs:
           restore-keys: |
             gradle-mod-${{ runner.os }}-
 
-      # 只缓存真正能省时间的产物：
-      #   android/app/.cxx        CMake 的编译产物（省 native 重编）
-      #   android/app/build       Flutter/Java 中间产物
-      # 不缓存 ~/.gradle/caches —— 它有几个 G，解压要 1 分 40 秒，
-      # 而依赖本身 runner 侧有 maven 缓存，得不偿失。
-      - name: Cache build outputs
+      # 只缓存 native 编译产物 `.cxx`（这是最贵的部分：从零 4~6 分钟）。
+      # 不放 android/app/build —— 里面全是易变中间物，缓存 key 会抖动，
+      # 反而导致每次都 miss、还要多花时间打包上传。
+      - name: Cache native outputs
         uses: actions/cache@v4
         with:
-          path: |
-            android/app/.cxx
-            android/app/build
-          key: buildout-${{ runner.os }}-${{ matrix.flavor }}-${{ hashFiles('android/app/src/main/cpp/**', 'android/app/build.gradle.kts', 'pubspec.lock') }}
+          path: android/app/.cxx
+          key: cxx-${{ runner.os }}-${{ matrix.flavor }}-${{ hashFiles('android/app/src/main/cpp/**', 'android/app/build.gradle.kts') }}
           restore-keys: |
-            buildout-${{ runner.os }}-${{ matrix.flavor }}-
+            cxx-${{ runner.os }}-${{ matrix.flavor }}-
 
       # setup-android 默认会装 platform-tools 并做一轮许可/组件检查（实测 1 分 40 秒）。
       # runner 镜像已自带完整 SDK，这里只补环境变量与许可证。
@@ -373,8 +369,10 @@ jobs:
           set -euo pipefail
           echo "::group::前置检查"
           echo "capstone prebuilt: $CAPSTONE_LIB_DIR  exists=$([[ -d $CAPSTONE_LIB_DIR ]] && echo yes || echo no)"
-          ls -R "$CAPSTONE_LIB_DIR" 2>/dev/null | head -20 || true
+          ls -R "$CAPSTONE_LIB_DIR" 2>/dev/null | head -12 || true
+          echo "cxx cache: $(du -sh android/app/.cxx 2>/dev/null || echo '无（将全量编译 native）')"
           echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
+          echo "nproc: $(nproc)"
           echo "::endgroup::"
           echo "build-start: $(date -u +%H:%M:%S)"
           set -o pipefail
