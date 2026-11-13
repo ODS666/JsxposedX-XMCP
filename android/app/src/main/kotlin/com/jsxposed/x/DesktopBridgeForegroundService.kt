@@ -14,6 +14,7 @@ import com.jsxposed.x.bridge.NativeConsoleCenter
 import com.jsxposed.x.bridge.NativeLogHistory
 import com.jsxposed.x.bridge.NativeShellSession
 import com.jsxposed.x.bridge.McpExtras
+import com.jsxposed.x.bridge.MdnsAdvertiser
 import com.jsxposed.x.bridge.McpTools
 import com.jsxposed.x.bridge.NativeWebSocketServer
 import com.jsxposed.x.core.bridge.pinia_native.Pinia
@@ -39,6 +40,7 @@ class DesktopBridgeForegroundService : Service() {
     }
 
     private var webSocketServer: NativeWebSocketServer? = null
+    private var mdns: MdnsAdvertiser? = null
     private var statusManagement: StatusManagement? = null
     private var project: Project? = null
     private var pinia: Pinia? = null
@@ -83,6 +85,7 @@ class DesktopBridgeForegroundService : Service() {
         Log.d(TAG, "Service onDestroy")
         consoleCenter?.destroy()
         shellSession?.close()
+        mdns?.stop()
         webSocketServer?.stopServer()
     }
 
@@ -104,6 +107,11 @@ class DesktopBridgeForegroundService : Service() {
             webSocketServer = server
             server.startServer()
             Log.i(TAG, "WebSocket server started on port 8765")
+
+            // mDNS 广播：手机 IP 变了 PC 端也能靠服务名找到
+            mdns = MdnsAdvertiser(applicationContext).also {
+                it.start(8765, android.os.Build.MODEL)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start WebSocket server", e)
         }

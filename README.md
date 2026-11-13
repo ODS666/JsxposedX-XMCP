@@ -58,6 +58,44 @@ android/app/src/main/kotlin/com/jsxposed/x/
 
 电脑端工具在另一个包（`jsxposedx-mcp/pc-bridge`）：`mcp-server.mjs`（18 个 `jsx_*` 工具，零依赖，Node ≥ 22）。
 
+## 连接方式（三种，任选）
+
+### 1. 一键复制配置（推荐）
+
+App 内「设置 → MCP 接入 → 一键复制配置」，点「复制」把整段 JSON 粘进客户端即可。
+
+### 2. mDNS 自动发现（IP 变了也不用改）
+
+手机端会广播 `_jsxposedx._tcp`。电脑端把 `JSX_WS_URL` 设成 `auto`：
+
+```json
+"env": { "JSX_WS_URL": "auto" }
+```
+
+mcp-server 启动时自动搜索设备，手机换 WiFi、IP 变化都不影响。
+
+也可以手动扫：
+
+```bash
+node mdns-discover.mjs            # 扫 3 秒，列出所有设备
+node mdns-discover.mjs --json     # 机器可读
+```
+
+### 3. 内网穿透（跨网络）
+
+手机与电脑不在同一局域网时，用 [ChmlFrp](https://panel.chmlfrp.net/tunnel/list)：
+
+1. 面板 → 隧道管理 → 添加隧道
+   - 类型 `TCP`
+   - 本地 IP `127.0.0.1`
+   - 内网端口 `8765`
+   - 外网端口 自定义
+2. 生成配置文件，把内容粘到 App 的「内网穿透」模板里
+3. 把对应架构的 frpc 推到 `/data/local/tmp/jsx-frpc/frpc` 并 `chmod 755`
+4. 用 `jsx_tunnel start` 启动（或 App 内操作）
+
+连接地址变成 `ws://你的域名:外网端口`。
+
 ## 协议
 
 设备侧 WebSocket `ws://<手机IP>:8765`，JSON-RPC 风格，一条连接一个请求一个响应。

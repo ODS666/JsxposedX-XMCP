@@ -32,6 +32,7 @@ class McpExtras(private val context: Context) {
 
     private val project = Project(context)
     private val pinia = Pinia(context)
+    private val frp = FrpTunnel(context)
 
     fun handle(method: String, params: Map<String, Any?>?): Map<String, Any?>? = when (method) {
         "device.network" -> success(networkInfo())
@@ -41,6 +42,16 @@ class McpExtras(private val context: Context) {
         "script.push" -> scriptPush(params)
         "app.restart" -> appRestart(params)
         "hook.status" -> success(hookStatus(params))
+        // ---- 内网穿透 ----
+        "tunnel.status" -> success(frp.status())
+        "tunnel.saveConfig" -> success(frp.saveConfig(requireString(params, "content")))
+        "tunnel.readConfig" -> success(mapOf("content" to frp.readConfig()))
+        "tunnel.template" -> success(mapOf("content" to frp.buildTemplate()))
+        "tunnel.start" -> success(frp.start())
+        "tunnel.stop" -> success(frp.stop())
+
+        // ---- 一键配置 ----
+        "mcp.config" -> success(buildMcpConfig(params))
         else -> null
     }
 
@@ -274,6 +285,96 @@ class McpExtras(private val context: Context) {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
         }.getOrDefault("?")
         return out
+    }
+
+    // ---------------- 一键配置 ----------------
+
+    /**
+     * 生成可直接粘进 MCP 客户端的完整 JSON。
+     *
+     * 三种地址优先级：
+     *   1. 已启用的 frp 隧道（公网地址，跨网络可用）
+     *   2. 局域网 IP（同 WiFi）
+     *   3. 127.0.0.1（走 adb forward）
+     *
+     * 返回值里同时给出 allVariants，UI 可让用户切换。
+     */
+    private fun buildMcpConfig(params: Map<String, Any?>?): Map<String, Any?> {
+        val net = networkInfo()
+        val lanUrl = net["wsUrl"] as String
+
+        // frp 隧道地址
+        val frpStatus = runCatching { frp.status() }.getOrNull()
+        val frpAddrs = (frpStatus?.get("addresses") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+        val frpConnected = frpStatus?.get("connected") == true
+        val publicUrl = if (frpConnected && frpAddrs.isNotEmpty()) {
+            "ws://${frpAddrs.first()}"
+        } else null
+
+        val token = runCatching {
+            java.io.File("/data/local/tmp/jsx.token").readText().trim()
+        }.getOrDefault("")
+
+        // 客户端脚本路径：优先用请求里传的，否则给占位符
+        val serverPath = (params?.get("serverPath") as? String)?.takeIf { it.isNotBlank() }
+            ?: "/path/to/jsxposedx-mcp/pc-bridge/mcp-server.mjs"
+
+        fun buildJson(url: String, comment: String? = null): String {
+            val env = buildString {
+                append("      \"JSX_WS_URL\": \"$url\"")
+                if (token.isNotEmpty()) append(",\n      \"JSX_TOKEN\": \"$token\"")
+                append(",\n      \"JSX_PKG\": \"com.jsxposed.xmcp\"")
+            }
+            return buildString {
+                if (comment != null) append("// $comment\n")
+                append("{\n")
+                append("  \"mcpServers\": {\n")
+                append("    \"jsxposedx\": {\n")
+                append("      \"command\": \"node\",\n")
+                append("      \"args\": [\"${serverPath.replace("\\", "\\\\")}\"],\n")
+                append("      \"env\": {\n")
+                append(env)
+                append("\n      }\n")
+                append("    }\n")
+                append("  }\n")
+                append("}")
+            }
+        }
+
+        val variants = linkedMapOf<String, Map<String, Any?>>()
+        if (publicUrl != null) {
+            variants["public"] = mapOf(
+                "label" to "公网隧道（跨网络可用）",
+                "url" to publicUrl,
+                "json" to buildJson(publicUrl, "内网穿透地址，手机在哪都能连"),
+            )
+        }
+        variants["lan"] = mapOf(
+            "label" to "局域网（同 WiFi）",
+            "url" to lanUrl,
+            "json" to buildJson(lanUrl),
+        )
+        variants["usb"] = mapOf(
+            "label" to "USB 转发（adb forward）",
+            "url" to "ws://127.0.0.1:8765",
+            "json" to buildJson("ws://127.0.0.1:8765", "先执行 adb forward tcp:8765 tcp:8765"),
+        )
+
+        val preferred = when {
+            publicUrl != null -> "public"
+            else -> "lan"
+        }
+
+        return mapOf(
+            "preferred" to preferred,
+            "variants" to variants,
+            "json" to variants[preferred]?.get("json"),
+            "lanUrl" to lanUrl,
+            "publicUrl" to publicUrl,
+            "hasToken" to token.isNotEmpty(),
+            "tunnelConnected" to frpConnected,
+            "serverPath" to serverPath,
+        )
     }
 
     // ---------------- 网络 ----------------

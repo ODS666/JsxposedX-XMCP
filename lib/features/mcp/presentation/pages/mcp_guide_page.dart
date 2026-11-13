@@ -4,6 +4,7 @@ import 'package:JsxposedX/common/pages/toast.dart';
 import 'package:JsxposedX/core/extensions/context_extensions.dart';
 import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
 import 'package:JsxposedX/core/transport/jsxposed_protocol.dart';
+import 'package:JsxposedX/core/utils/url_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -44,6 +45,29 @@ class McpGuidePage extends HookConsumerWidget {
     final host = selectedIp.value ?? '127.0.0.1';
     final wsUrl = 'ws://$host:$jsxposedWebSocketPort';
     final ipList = ips.value;
+
+    // 三种连接方式，每种都生成完整可粘贴的 JSON
+    final variants = <_ConnVariant>[
+      _ConnVariant(
+        label: '局域网',
+        url: wsUrl,
+        json: _buildConfigJson(wsUrl),
+      ),
+      _ConnVariant(
+        label: 'USB 转发',
+        url: 'ws://127.0.0.1:8765',
+        json: _buildConfigJson(
+          'ws://127.0.0.1:8765',
+          comment: '先执行 adb forward tcp:8765 tcp:8765',
+        ),
+      ),
+      if ((token.value ?? '').isNotEmpty)
+        _ConnVariant(
+          label: '带鉴权',
+          url: wsUrl,
+          json: _buildConfigJson(wsUrl, tokenValue: token.value),
+        ),
+    ];
 
     return Scaffold(
       appBar: AppBar(title: const Text('MCP 接入')),
@@ -172,61 +196,155 @@ class McpGuidePage extends HookConsumerWidget {
           ),
           SizedBox(height: 14.h),
           _SectionCard(
-            title: '电脑端接入步骤',
-            subtitle: '以 Claude Desktop / Cursor 为例',
+            title: '一键复制配置',
+            subtitle: '粘贴进 Claude Desktop / Cursor / Trae 即可，无需手改',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final (i, step) in const [
-                  '下载 jsxposedx-mcp/pc-bridge/mcp-server.mjs',
-                  '在 MCP 客户端配置里加一段 mcpServers（见下）',
-                  '重启客户端，问它「列出 jsx hooks 工具」验证',
-                ].indexed)
+                _StatusRow(
+                  ok: true,
+                  text: '已生成 ${variants.length} 种连接方式',
+                ),
+                SizedBox(height: 12.h),
+                for (final v in variants)
                   Padding(
-                    padding: EdgeInsets.only(bottom: 10.h),
+                    padding: EdgeInsets.only(bottom: 8.h),
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 20.w,
-                          height: 20.w,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: context.colorScheme.primary.withValues(
-                              alpha: 0.12,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '${i + 1}',
-                            style: TextStyle(
-                              fontSize: 11.sp,
-                              fontWeight: FontWeight.w700,
-                              color: context.colorScheme.primary,
-                            ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                v.label,
+                                style: TextStyle(
+                                  fontSize: 13.sp,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              SizedBox(height: 2.h),
+                              Text(
+                                v.url,
+                                style: TextStyle(
+                                  fontSize: 11.sp,
+                                  fontFamily: 'monospace',
+                                  color: context.theme.hintColor,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        SizedBox(width: 10.w),
-                        Expanded(
-                          child: Text(
-                            step,
-                            style: TextStyle(fontSize: 13.sp, height: 1.5),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: v.json));
+                            ToastMessage.show('已复制 ${v.label} 配置');
+                          },
+                          icon: Icon(Icons.copy_rounded, size: 15.sp),
+                          label: Text('复制', style: TextStyle(fontSize: 12.sp)),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
                           ),
                         ),
                       ],
                     ),
                   ),
                 SizedBox(height: 6.h),
-                _CodeBlock(
-                  code: '{\n'
-                      '  "mcpServers": {\n'
-                      '    "jsxposedx": {\n'
-                      '      "command": "node",\n'
-                      '      "args": [".../mcp-server.mjs"],\n'
-                      '      "env": { "JSX_WS_URL": "$wsUrl" }\n'
-                      '    }\n'
-                      '  }\n'
-                      '}',
+                Container(
+                  padding: EdgeInsets.all(10.w),
+                  decoration: BoxDecoration(
+                    color: context.colorScheme.primary.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.tips_and_updates_rounded,
+                        size: 16.sp,
+                        color: context.colorScheme.primary,
+                      ),
+                      SizedBox(width: 8.w),
+                      Expanded(
+                        child: Text(
+                          '电脑端把 mcp-server.mjs 的 JSX_WS_URL 设成 auto，'
+                          '会自动用 mDNS 找设备 —— 手机换 IP 也不用改配置。',
+                          style: TextStyle(fontSize: 11.5.sp, height: 1.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: 10.h),
+                _CodeBlock(code: variants.first.json),
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
+            title: '内网穿透',
+            subtitle: '手机不在同一 WiFi 时，用公网地址连',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _StatusRow(
+                  ok: false,
+                  text: '未配置（局域网外无法连接）',
+                ),
+                SizedBox(height: 12.h),
+                Text(
+                  '1. 打开 panel.chmlfrp.net → 隧道管理 → 添加隧道',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                Text(
+                  '2. 类型 TCP，本地 IP 127.0.0.1，内网端口 8765',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                Text(
+                  '3. 生成配置文件，把内容粘到下面的模板里保存',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                SizedBox(height: 10.h),
+                _CodeBlock(code: _tunnelTemplate),
+                SizedBox(height: 10.h),
+                Row(
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Clipboard.setData(
+                          const ClipboardData(text: _tunnelTemplate),
+                        );
+                        ToastMessage.show('模板已复制');
+                      },
+                      icon: Icon(Icons.copy_rounded, size: 15.sp),
+                      label: Text('复制模板', style: TextStyle(fontSize: 12.sp)),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        UrlHelper.openUrlInBrowser(
+                          url: 'https://panel.chmlfrp.net/tunnel/list',
+                        );
+                      },
+                      icon: Icon(Icons.open_in_new, size: 15.sp),
+                      label: Text('打开面板', style: TextStyle(fontSize: 12.sp)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 10.h),
+                Text(
+                  '需要把 frpc 二进制推到 /data/local/tmp/jsx-frpc/frpc 并 chmod 755，'
+                  '然后才能用 jsx_tunnel start 启动。',
+                  style: TextStyle(
+                    fontSize: 11.sp,
+                    height: 1.5,
+                    color: context.theme.hintColor,
+                  ),
                 ),
               ],
             ),
@@ -314,8 +432,50 @@ class McpGuidePage extends HookConsumerWidget {
     ('jsx_events', '设备主动推送的事件'),
     ('jsx_scope', 'LSPosed 作用域增删查'),
     ('jsx_hook_status', '注入状态汇总'),
+    ('jsx_mcp_config', '生成可粘贴的 MCP 客户端配置'),
+    ('jsx_tunnel', '内网穿透：状态/模板/保存/启停'),
     ('jsx_diagnose', '「为什么没注入」诊断'),
   ];
+
+  /// 生成可直接粘进 MCP 客户端的 JSON
+  String _buildConfigJson(
+    String url, {
+    String? comment,
+    String? tokenValue,
+  }) {
+    final sb = StringBuffer();
+    if (comment != null) sb.writeln('// $comment');
+    sb.writeln('{');
+    sb.writeln('  "mcpServers": {');
+    sb.writeln('    "jsxposedx": {');
+    sb.writeln('      "command": "node",');
+    sb.writeln('      "args": ["/path/to/jsxposedx-mcp/pc-bridge/mcp-server.mjs"],');
+    sb.writeln('      "env": {');
+    sb.writeln('        "JSX_WS_URL": "$url"');
+    if (tokenValue != null && tokenValue.isNotEmpty) {
+      sb.writeln('        ,"JSX_TOKEN": "$tokenValue"');
+    }
+    sb.writeln('      }');
+    sb.writeln('    }');
+    sb.writeln('  }');
+    sb.write('}');
+    return sb.toString();
+  }
+
+  /// frpc.ini 模板
+  static const String _tunnelTemplate = """# 把面板生成的配置整段替换到这里
+# 关键三项：type=tcp  local_ip=127.0.0.1  local_port=8765
+
+[common]
+server_addr = 你的节点地址
+server_port = 7000
+token = 你的用户令牌
+
+[jsxposedx-mcp]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 8765
+remote_port = 你的外网端口""";
 
   Future<String?> _readToken() async {
     try {
@@ -499,4 +659,16 @@ class _CodeBlock extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ConnVariant {
+  const _ConnVariant({
+    required this.label,
+    required this.url,
+    required this.json,
+  });
+
+  final String label;
+  final String url;
+  final String json;
 }
