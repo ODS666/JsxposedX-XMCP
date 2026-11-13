@@ -164,9 +164,14 @@ jobs:
           fi
 
           if [[ -z "${STORE_PASSWORD:-}" ]]; then
-            echo "::error::缺少 ANDROID_STORE_PASSWORD —— 没有口令无法签名。"
-            echo "::error::到 Settings → Secrets and variables → Actions 添加后重跑。"
-            exit 1
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              echo "::error::发布构建必须有签名，但 ANDROID_STORE_PASSWORD 未配置。"
+              echo "::error::Settings → Secrets and variables → Actions → New repository secret"
+              exit 1
+            fi
+            echo "::warning::ANDROID_STORE_PASSWORD 未配置 —— 本次产出 UNSIGNED APK（仅用于验证编译）"
+            rm -f android/xmcp-release.jks
+            exit 0
           fi
 
           # Java Properties 按 ISO-8859-1 解析，非 ASCII alias 必须转义
@@ -194,17 +199,16 @@ jobs:
 
       - name: Verify signature
         if: matrix.build_type == 'release'
-        env:
-          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           set -euo pipefail
           apk=$(ls build/app/outputs/flutter-apk/*.apk | head -1)
           echo "APK: $apk"
           bt=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-          "$bt/apksigner" verify --print-certs "$apk" || {
-            echo "::warning::APK 未签名（可能是没配 Secret）"
-            exit 0
-          }
+          if "$bt/apksigner" verify --print-certs "$apk"; then
+            echo "::notice::APK 已签名"
+          else
+            echo "::warning::APK 未签名（未配置 ANDROID_STORE_PASSWORD）"
+          fi
           "$bt/aapt2" dump badging "$apk" | grep -E "^package:" || true
 
       - name: Upload APK
