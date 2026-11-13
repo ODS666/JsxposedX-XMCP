@@ -152,10 +152,13 @@ class McpHttpHandler(
         val method = when (name) {
             "jsx_tunnel" -> when (args["action"] as? String) {
                 "save" -> "tunnel.saveConfig"
+                "import" -> "tunnel.importConfig"
                 "read" -> "tunnel.readConfig"
                 "template" -> "tunnel.template"
                 "start" -> "tunnel.start"
                 "stop" -> "tunnel.stop"
+                "setAutoStart" -> "tunnel.setAutoStart"
+                "autoStart" -> "tunnel.autoStart"
                 else -> "tunnel.status"
             }
             "jsx_scope" -> when (args["action"] as? String) {

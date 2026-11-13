@@ -359,6 +359,15 @@ class McpGuidePage extends HookConsumerWidget {
                 SizedBox(height: 10.h),
                 Row(
                   children: [
+                    FilledButton.icon(
+                      onPressed: () => _importTunnelConfig(tunnel),
+                      icon: Icon(Icons.file_upload_outlined, size: 15.sp),
+                      label: Text('导入配置', style: TextStyle(fontSize: 12.sp)),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
                     FilledButton.tonalIcon(
                       onPressed: () {
                         Clipboard.setData(
@@ -367,7 +376,7 @@ class McpGuidePage extends HookConsumerWidget {
                         ToastMessage.show('模板已复制');
                       },
                       icon: Icon(Icons.copy_rounded, size: 15.sp),
-                      label: Text('复制模板', style: TextStyle(fontSize: 12.sp)),
+                      label: Text('模板', style: TextStyle(fontSize: 12.sp)),
                       style: FilledButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
@@ -388,9 +397,33 @@ class McpGuidePage extends HookConsumerWidget {
                   ],
                 ),
                 SizedBox(height: 10.h),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: tunnel.value?['autoStart'] != false,
+                  onChanged: (v) async {
+                    await _tunnelCall({
+                      'action': 'setAutoStart',
+                      'enabled': v,
+                    });
+                    await _refreshTunnel(tunnel);
+                    if (v) {
+                      await _tunnelCall({'action': 'start'});
+                      await _refreshTunnel(tunnel);
+                    }
+                  },
+                  title: Text(
+                    '启动时自动连接',
+                    style: TextStyle(fontSize: 13.sp),
+                  ),
+                  subtitle: Text(
+                    '打开 App 自动拉起 frpc，无需手动操作',
+                    style: TextStyle(fontSize: 11.sp),
+                  ),
+                ),
                 Text(
                   '需要把 frpc 二进制推到 /data/local/tmp/jsx-frpc/frpc 并 chmod 755，'
-                  '然后才能用 jsx_tunnel start 启动。',
+                  '然后才能启动。',
                   style: TextStyle(
                     fontSize: 11.sp,
                     height: 1.5,
@@ -535,20 +568,31 @@ class McpGuidePage extends HookConsumerWidget {
     return sb.toString();
   }
 
-  /// frpc.ini 模板
-  static const String _tunnelTemplate = """# 把面板生成的配置整段替换到这里
-# 关键三项：type=tcp  local_ip=127.0.0.1  local_port=8765
+  /// frpc 配置模板（TOML，frp v0.52+；ChmlFrp 面板给的就是这个格式）
+  static const String _tunnelTemplate = """serverAddr = "你的节点地址"
+serverPort = 7200
+user = "你的用户ID"
+dnsServer = "223.6.6.6"
 
-[common]
-server_addr = 你的节点地址
-server_port = 7000
-token = 你的用户令牌
+[auth]
+method = "token"
+token = "你的令牌"
 
-[jsxposedx-mcp]
-type = tcp
-local_ip = 127.0.0.1
-local_port = 8765
-remote_port = 你的外网端口""";
+[transport]
+tcpMux = true
+protocol = "tcp"
+tls.enable = false
+
+[[proxies]]
+name = "jsxposedx-mcp"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8765
+remotePort = 你的外网端口
+
+[proxies.transport]
+useEncryption = false
+useCompression = false""";
 
   /// 直接请求本机 8765 的 /mcp 端点（HTTP 模式下 App 自己也是客户端）
   static const _localMcpUrl = 'http://127.0.0.1:8765/mcp';
@@ -600,6 +644,68 @@ remote_port = 你的外网端口""";
       await resp.drain<void>();
       client.close();
     } catch (_) {}
+  }
+
+  /// 通用隧道调用：action + 额外参数
+  Future<Map<String, dynamic>?> _tunnelCall(Map<String, dynamic> args) async {
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6);
+      final req = await client.postUrl(Uri.parse(_localMcpUrl));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 't3',
+        'method': 'tools/call',
+        'params': {'name': 'jsx_tunnel', 'arguments': args},
+      }));
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      client.close();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final result = json['result'] as Map<String, dynamic>?;
+      final list = result?['content'] as List?;
+      final content = (list != null && list.isNotEmpty) ? list.first : null;
+      final text = (content as Map?)?['text'] as String?;
+      if (text == null) return null;
+      return jsonDecode(text) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 导入配置：从剪贴板读，弹确认后写入
+  Future<void> _importTunnelConfig(
+    ValueNotifier<Map<String, dynamic>?> state,
+  ) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      ToastMessage.show('剪贴板是空的，先把面板生成的配置复制过来');
+      return;
+    }
+    // 粗校验：TOML 要有 [[proxies]] 或 serverAddr
+    final looksValid = text.contains('[[proxies]]') ||
+        text.contains('serverAddr') ||
+        text.contains('[common]');
+    if (!looksValid) {
+      ToastMessage.show('这段内容不像 frpc 配置，检查是否复制完整');
+      return;
+    }
+
+    final r = await _tunnelCall({'action': 'import', 'content': text});
+    if (r == null) {
+      ToastMessage.show('导入失败：服务未响应');
+      return;
+    }
+    final endpoint = r['endpoint'] as String?;
+    final started = (r['startResult'] as Map?)?['started'] == true;
+    ToastMessage.show(
+      endpoint != null
+          ? '已导入${started ? "并启动" : ""}：$endpoint'
+          : '已导入配置',
+    );
+    await _refreshTunnel(state);
   }
 
   static String _addrSuffix(Map<String, dynamic> t) {

@@ -8,24 +8,36 @@ import java.io.File
  * 内网穿透（frp）隧道管理。
  *
  * 场景：手机与电脑不在同一局域网（或跨运营商），靠 ChmlFrp 之类把
- * 本机 8765 映射到公网域名，PC 端就能用固定的 wss://xxx 连。
+ * 本机 8765 映射到公网，PC 端就能用固定地址连。
  *
- * 这里不内嵌 frpc 二进制（体积 + 架构适配成本高），只做三件事：
- *   1. 保存/读取用户从面板拿到的 frpc.ini 配置
- *   2. 用 root 起停 frpc 进程（如果用户自己推了二进制）
- *   3. 解析 frpc 日志，回显隧道是否已建立 + 公网地址
+ * 配置格式：同时支持两种
+ *   - frpc.toml  （frp v0.52+，ChmlFrp 现在给的就是这个）
+ *   - frpc.ini   （老版本）
+ *
+ * 这里不内嵌 frpc 二进制（体积 + 架构适配成本高），只做：
+ *   1. 保存/读取配置（原样落盘，格式由 frpc 自己认）
+ *   2. 用 root 起停 frpc 进程
+ *   3. 解析配置里的 serverAddr / remotePort，直接算出公网地址给 UI 显示
+ *   4. 记住「开机/启动 App 自动拉起」的开关
  */
 class FrpTunnel(private val context: Context) {
 
     companion object {
         private const val TAG = "FrpTunnel"
-        const val CONFIG_PATH = "/data/local/tmp/jsx-frpc/frpc.ini"
-        const val BIN_PATH = "/data/local/tmp/jsx-frpc/frpc"
-        const val LOG_PATH = "/data/local/tmp/jsx-frpc/frpc.log"
-        const val PID_PATH = "/data/local/tmp/jsx-frpc/frpc.pid"
+        private const val DIR = "/data/local/tmp/jsx-frpc"
+        const val TOML_PATH = "$DIR/frpc.toml"
+        const val INI_PATH = "$DIR/frpc.ini"
+        const val BIN_PATH = "$DIR/frpc"
+        const val LOG_PATH = "$DIR/frpc.log"
+        const val PID_PATH = "$DIR/frpc.pid"
+
+        private const val PREF = "frp_tunnel"
+        private const val KEY_AUTO_START = "auto_start"
     }
 
-    private fun su(cmd: String, timeoutSec: Long = 15): String {
+    // ---------------- 基础执行 ----------------
+
+    private fun su(cmd: String, timeoutSec: Long = 20): String {
         return try {
             val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
             val out = StringBuilder()
@@ -51,38 +63,87 @@ class FrpTunnel(private val context: Context) {
         }
     }
 
-    /** 读用户填的 frpc.ini */
-    fun readConfig(): String = su("cat $CONFIG_PATH 2>/dev/null").trim()
+    // ---------------- 配置读写 ----------------
 
-    /** 保存 frpc.ini（内容原样写入，不做校验） */
+    /** 判断当前保存的是 toml 还是 ini */
+    fun configPath(): String? = when {
+        su("[ -f $TOML_PATH ] && echo y").contains("y") -> TOML_PATH
+        su("[ -f $INI_PATH ] && echo y").contains("y") -> INI_PATH
+        else -> null
+    }
+
+    fun readConfig(): String {
+        val path = configPath() ?: return ""
+        return su("cat $path 2>/dev/null").trim()
+    }
+
+    /**
+     * 保存配置。按内容自动判断格式：
+     * 含 `[[proxies]]` 或 `serverAddr =` → TOML；含 `[common]` → INI。
+     */
     fun saveConfig(content: String): Map<String, Any?> {
-        val dir = CONFIG_PATH.substringBeforeLast('/')
-        su("mkdir -p $dir")
-        val tmp = "$CONFIG_PATH.tmp"
-        // 用 base64 传递，避开引号/换行转义问题
+        val isToml = content.contains("[[proxies]]") ||
+            content.contains("serverAddr") ||
+            content.contains("serverPort")
+        val path = if (isToml) TOML_PATH else INI_PATH
+
+        su("mkdir -p $DIR")
+        val tmp = "$path.tmp"
+        // base64 传递，避开引号/换行/中文转义
         val b64 = android.util.Base64.encodeToString(
             content.toByteArray(Charsets.UTF_8),
             android.util.Base64.NO_WRAP,
         )
-        su("echo '$b64' | base64 -d > $tmp && mv $tmp $CONFIG_PATH && chmod 600 $CONFIG_PATH")
+        su("echo '$b64' | base64 -d > $tmp && mv $tmp $path && chmod 600 $path")
+
+        // 另一种格式的残留文件清掉，避免 frpc 读错
+        if (isToml) su("rm -f $INI_PATH") else su("rm -f $TOML_PATH")
+
         val back = readConfig()
         return mapOf(
             "saved" to back.isNotBlank(),
+            "format" to if (isToml) "toml" else "ini",
+            "path" to path,
             "bytes" to back.length,
-            "path" to CONFIG_PATH,
+            "endpoint" to parseEndpoint(back),
         )
     }
 
+    // ---------------- 配置解析 ----------------
+
+    /**
+     * 从 TOML / INI 里抽 serverAddr + remotePort，拼出公网地址。
+     * 返回 null 表示解析不出来（配置还没填完整）。
+     */
+    fun parseEndpoint(content: String): String? {
+        if (content.isBlank()) return null
+
+        val server = Regex("""serverAddr\s*=\s*"([^"]+)"""")
+            .find(content)?.groupValues?.get(1)
+            ?: Regex("""server_addr\s*=\s*(\S+)""")
+                .find(content)?.groupValues?.get(1)
+            ?: return null
+
+        val remotePort = Regex("""remotePort\s*=\s*(\d+)""")
+            .find(content)?.groupValues?.get(1)
+            ?: Regex("""remote_port\s*=\s*(\d+)""")
+                .find(content)?.groupValues?.get(1)
+            ?: return null
+
+        return "$server:$remotePort"
+    }
+
+    // ---------------- 进程 ----------------
+
     fun isBinaryInstalled(): Boolean =
-        su("[ -x $BIN_PATH ] && echo yes || echo no").contains("yes")
+        su("[ -x $BIN_PATH ] && echo yes").contains("yes")
 
     fun isRunning(): Boolean {
         val pid = su("cat $PID_PATH 2>/dev/null").trim()
-        if (pid.isEmpty()) return false
-        return su("kill -0 $pid 2>/dev/null && echo alive || echo dead").contains("alive")
+        if (pid.isEmpty() || !pid.all { it.isDigit() }) return false
+        return su("kill -0 $pid 2>/dev/null && echo alive").contains("alive")
     }
 
-    /** 启动 frpc；要求二进制与配置都已就位 */
     fun start(): Map<String, Any?> {
         if (!isBinaryInstalled()) {
             return mapOf(
@@ -91,53 +152,69 @@ class FrpTunnel(private val context: Context) {
                 "hint" to "把对应架构的 frpc 推到 $BIN_PATH 并 chmod 755",
             )
         }
-        if (readConfig().isBlank()) {
+        val cfg = configPath()
+        if (cfg == null) {
             return mapOf(
                 "started" to false,
                 "reason" to "CONFIG_MISSING",
-                "hint" to "先把面板生成的 frpc.ini 内容保存进来",
+                "hint" to "先导入面板生成的配置（frpc.toml）",
             )
         }
-        su("mkdir -p ${LOG_PATH.substringBeforeLast('/')}")
-        su("nohup $BIN_PATH -c $CONFIG_PATH > $LOG_PATH 2>&1 & echo \$! > $PID_PATH")
-        Thread.sleep(1500)
+        if (isRunning()) {
+            return mapOf("started" to true, "alreadyRunning" to true, "pid" to readPid())
+        }
+
+        su("mkdir -p $DIR")
+        su("nohup $BIN_PATH -c $cfg > $LOG_PATH 2>&1 & echo \$! > $PID_PATH")
+        Thread.sleep(1800)
+
+        val running = isRunning()
         return mapOf(
-            "started" to isRunning(),
-            "pid" to su("cat $PID_PATH 2>/dev/null").trim(),
-            "log" to tailLog(20),
+            "started" to running,
+            "pid" to readPid(),
+            "configPath" to cfg,
+            "endpoint" to parseEndpoint(readConfig()),
+            "log" to tailLog(15),
         )
     }
 
     fun stop(): Map<String, Any?> {
-        val pid = su("cat $PID_PATH 2>/dev/null").trim()
+        val pid = readPid()
         if (pid.isNotEmpty()) su("kill $pid 2>/dev/null")
         su("rm -f $PID_PATH")
         Thread.sleep(500)
         return mapOf("stopped" to !isRunning())
     }
 
-    /** 从日志里抓公网地址与连接状态 */
+    private fun readPid(): String = su("cat $PID_PATH 2>/dev/null").trim()
+
     fun status(): Map<String, Any?> {
+        val cfg = configPath()
+        val content = if (cfg != null) readConfig() else ""
         val log = tailLog(60)
         val running = isRunning()
-        // frpc 日志里成功后会打 "start proxy success" 或 "login to server success"
-        val connected = log.contains("start proxy success", true) ||
-            log.contains("login to server success", true)
-        // 抓形如 "xxx.chmlfrp.net:12345" 的地址
-        val addr = Regex("([A-Za-z0-9_.-]+\\.[A-Za-z]{2,}):(\\d{2,5})")
-            .findAll(log)
-            .map { "${it.groupValues[1]}:${it.groupValues[2]}" }
-            .filterNot { it.startsWith("127.0.0.1") }
-            .distinct()
-            .toList()
+
+        // frpc 成功的标志
+        val connected = running && (
+            log.contains("start proxy success", true) ||
+                log.contains("login to server success", true) ||
+                log.contains("隧道启动成功", true)
+            )
 
         return mapOf(
             "binaryInstalled" to isBinaryInstalled(),
-            "configSaved" to readConfig().isNotBlank(),
+            "configSaved" to cfg != null,
+            "configPath" to cfg,
+            "format" to when (cfg) {
+                TOML_PATH -> "toml"
+                INI_PATH -> "ini"
+                else -> null
+            },
             "running" to running,
             "connected" to connected,
-            "addresses" to addr,
-            "configPath" to CONFIG_PATH,
+            "endpoint" to parseEndpoint(content),
+            "autoStart" to isAutoStart(),
+            "addresses" to listOfNotNull(parseEndpoint(content)),
             "binaryPath" to BIN_PATH,
             "logTail" to log.takeLast(2000),
         )
@@ -146,19 +223,54 @@ class FrpTunnel(private val context: Context) {
     private fun tailLog(lines: Int): String =
         su("tail -n $lines $LOG_PATH 2>/dev/null").trim()
 
-    /** 把当前 8765 端口拼成一段可用的 frpc.ini 模板，用户只需填 token/节点 */
+    // ---------------- 自动启动 ----------------
+
+    fun isAutoStart(): Boolean =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_START, true)   // 默认开
+
+    fun setAutoStart(enabled: Boolean) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AUTO_START, enabled).apply()
+    }
+
+    /**
+     * App / 前台服务启动时调用：满足条件就自动拉起隧道。
+     * 条件：开关打开 + 二进制在 + 配置在 + 当前没在跑。
+     */
+    fun autoStartIfEnabled(): Map<String, Any?> {
+        if (!isAutoStart()) return mapOf("skipped" to true, "reason" to "autoStart off")
+        if (!isBinaryInstalled()) return mapOf("skipped" to true, "reason" to "binary missing")
+        if (configPath() == null) return mapOf("skipped" to true, "reason" to "config missing")
+        if (isRunning()) return mapOf("skipped" to true, "reason" to "already running")
+        return start()
+    }
+
+    /** 用户从面板复制的配置模板（TOML，frp v0.52+） */
     fun buildTemplate(): String = """
-        |# ChmlFrp 面板：隧道管理 → 配置文件 → 生成，把内容整段替换到这里
-        |# 关键三项必须是：type=tcp  local_ip=127.0.0.1  local_port=8765
-        |[common]
-        |server_addr = 你的节点地址
-        |server_port = 7000
-        |token = 你的用户令牌
+        |serverAddr = "你的节点地址"
+        |serverPort = 7200
+        |user = "你的用户ID"
+        |dnsServer = "223.6.6.6"
         |
-        |[jsxposedx-mcp]
-        |type = tcp
-        |local_ip = 127.0.0.1
-        |local_port = 8765
-        |remote_port = 你的外网端口
+        |[auth]
+        |method = "token"
+        |token = "你的令牌"
+        |
+        |[transport]
+        |tcpMux = true
+        |protocol = "tcp"
+        |tls.enable = false
+        |
+        |[[proxies]]
+        |name = "jsxposedx-mcp"
+        |type = "tcp"
+        |localIP = "127.0.0.1"
+        |localPort = 8765
+        |remotePort = 你的外网端口
+        |
+        |[proxies.transport]
+        |useEncryption = false
+        |useCompression = false
     """.trimMargin()
 }

@@ -49,6 +49,19 @@ class McpExtras(private val context: Context) {
         "tunnel.template" -> success(mapOf("content" to frp.buildTemplate()))
         "tunnel.start" -> success(frp.start())
         "tunnel.stop" -> success(frp.stop())
+        "tunnel.setAutoStart" -> {
+            val on = params?.get("enabled") as? Boolean ?: true
+            frp.setAutoStart(on)
+            success(mapOf("autoStart" to on))
+        }
+        "tunnel.autoStart" -> success(frp.autoStartIfEnabled())
+        "tunnel.importConfig" -> {
+            val content = requireString(params, "content")
+            val saved = frp.saveConfig(content)
+            // 导入后如果开关打开，立刻拉起
+            val started = if (frp.isAutoStart()) frp.start() else emptyMap<String, Any?>()
+            success(saved + mapOf("startResult" to started))
+        }
 
         // ---- 一键配置 ----
         "mcp.config" -> success(buildMcpConfig(params))

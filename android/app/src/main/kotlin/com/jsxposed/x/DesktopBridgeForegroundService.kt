@@ -112,6 +112,14 @@ class DesktopBridgeForegroundService : Service() {
             mdns = MdnsAdvertiser(applicationContext).also {
                 it.start(8765, android.os.Build.MODEL)
             }
+
+            // 内网穿透自动启动：开关打开 + 二进制/配置都在就拉起
+            Thread {
+                runCatching {
+                    val r = FrpTunnel(applicationContext).autoStartIfEnabled()
+                    Log.i(TAG, "frp autoStart: $r")
+                }.onFailure { Log.w(TAG, "frp autoStart failed", it) }
+            }.apply { isDaemon = true; start() }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start WebSocket server", e)
         }
