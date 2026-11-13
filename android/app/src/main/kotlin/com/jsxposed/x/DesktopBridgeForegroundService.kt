@@ -14,6 +14,7 @@ import com.jsxposed.x.bridge.NativeConsoleCenter
 import com.jsxposed.x.bridge.NativeLogHistory
 import com.jsxposed.x.bridge.NativeShellSession
 import com.jsxposed.x.bridge.McpExtras
+import com.jsxposed.x.bridge.McpTools
 import com.jsxposed.x.bridge.NativeWebSocketServer
 import com.jsxposed.x.core.bridge.pinia_native.Pinia
 import com.jsxposed.x.core.bridge.project_native.Project
@@ -46,6 +47,7 @@ class DesktopBridgeForegroundService : Service() {
     private var logHistory: NativeLogHistory? = null
     private var shellSession: NativeShellSession? = null
     private var mcpExtras: McpExtras? = null
+    private var mcpTools: McpTools? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -56,6 +58,7 @@ class DesktopBridgeForegroundService : Service() {
         pinia = Pinia(appContext)
         // 原生后台能力：broadcast 委托给 WebSocket 服务器（可能尚未启动，回调动态取值）
         mcpExtras = McpExtras(appContext)
+        mcpTools = McpTools(appContext)
         logHistory = NativeLogHistory(appContext)
         shellSession = NativeShellSession { event, payload -> webSocketServer?.broadcast(event, payload) }
         consoleCenter = NativeConsoleCenter { event, payload -> webSocketServer?.broadcast(event, payload) }

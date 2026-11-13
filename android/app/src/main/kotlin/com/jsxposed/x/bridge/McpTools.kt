@@ -6,7 +6,6 @@ import com.jsxposed.x.core.bridge.apk_analysis_native.ApkAnalysis
 import com.jsxposed.x.core.bridge.apk_analysis_native.ApkSession
 import com.jsxposed.x.core.bridge.so_analysis_native.SoAnalysis
 import java.io.File
-import java.util.zip.ZipFile
 
 /**
  * MCP 逆向分析工具集（设备端）。
@@ -105,17 +104,22 @@ class McpTools(private val context: Context) {
                 "applicationLabel" to m.applicationLabel,
                 "debuggable" to m.debuggable,
                 "allowBackup" to m.allowBackup,
-                "permissions" to m.permissions,
-                "activities" to m.activities.map { component(it.name, it.exported, it.process) },
-                "services" to m.services.map { component(it.name, it.exported, it.process) },
-                "receivers" to m.receivers.map { component(it.name, it.exported, it.process) },
-                "providers" to m.providers.map { component(it.name, it.exported, it.process) },
+                "permissions" to m.permissions.filterNotNull(),
+                "activities" to m.activities.filterNotNull().map { component(it) },
+                "services" to m.services.filterNotNull().map { component(it) },
+                "receivers" to m.receivers.filterNotNull().map { component(it) },
+                "providers" to m.providers.filterNotNull().map { component(it) },
             )
         )
     }
 
-    private fun component(name: String, exported: Boolean, process: String?) =
-        mapOf("name" to name, "exported" to exported, "process" to process)
+    private fun component(c: com.jsxposed.x.core.bridge.apk_analysis_native.ApkComponent) =
+        mapOf(
+            "name" to c.name,
+            "exported" to c.exported,
+            "process" to c.process,
+            "intentActions" to c.intentActions.filterNotNull(),
+        )
 
     private fun apkFiles(params: Map<String, Any?>?): Map<String, Any?> {
         val sid = sessionFor(params)
@@ -159,7 +163,7 @@ class McpTools(private val context: Context) {
                     mapOf(
                         "name" to it.className,
                         "superClass" to it.superClass,
-                        "interfaces" to it.interfaces,
+                        "interfaces" to it.interfaces.filterNotNull(),
                         "methodCount" to it.methodCount,
                         "fieldCount" to it.fieldCount,
                         "isAbstract" to it.isAbstract,
