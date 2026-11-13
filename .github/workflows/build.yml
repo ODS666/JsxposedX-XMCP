@@ -93,6 +93,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # runner 只有约 14G 可用，而 Android SDK 全家桶 + Gradle transform 缓存会撑爆。
+      # 删掉跟本构建无关的大件（保留 SDK/NDK/CMake —— 原生库要编译）。
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "--- before ---"; df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+                      /usr/local/lib/android/sdk/system-images \
+                      /usr/local/lib/android/sdk/emulator \
+                      /opt/hostedtoolcache/CodeQL \
+                      /usr/share/swift /opt/microsoft/msedge 2>/dev/null || true
+          sudo apt-get clean
+          echo "--- after ---"; df -h / | tail -1
+
       # 国内镜像只在本地加速用；runner 走 google()/mavenCentral() 更稳，且能命中 gradle 缓存
       - name: Strip Aliyun maven mirrors
         shell: bash
