@@ -149,12 +149,24 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      # NDK 一次装好（缓存命中时 0 秒）。之前每次构建都要现装，光这一步就 17s 起步，
-      # 而且会挤占磁盘。版本要和 flutter.ndkVersion 一致。
+      # NDK 一次装好。runner 镜像里通常已有某个版本，先查再装，能省 20~40s。
       - name: Install NDK + CMake
         run: |
-          sdkmanager --install "cmake;3.22.1" "ndk;28.2.13676358"
+          set -euo pipefail
+          need_ndk=28.2.13676358
+          if [[ -d "$ANDROID_HOME/ndk/$need_ndk" ]]; then
+            echo "NDK $need_ndk 已存在，跳过"
+          else
+            echo "安装 NDK $need_ndk"
+            sdkmanager --install "ndk;$need_ndk" > /dev/null
+          fi
+          if [[ -d "$ANDROID_HOME/cmake/3.22.1" ]]; then
+            echo "CMake 3.22.1 已存在，跳过"
+          else
+            sdkmanager --install "cmake;3.22.1" > /dev/null
+          fi
           echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
+          echo "CMake: $(ls -d $ANDROID_HOME/cmake/* 2>/dev/null | tail -1)"
 
       # capstone 从源码编译两套 ABI 要 6~7 分钟（日志实测：03:43:03→03:49:50 无输出）。
       # 这里预先编译成静态库并缓存，后续构建直接复用（CMakeLists 优先读 CAPSTONE_LIB_DIR）。
