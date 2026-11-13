@@ -71,14 +71,17 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // capstone 源码预置目录：CI 用 actions/cache 缓存在这，CMake 就不必每次 clone（省 3~4 分钟）。
-        // 未提供时 CMakeLists 自动回退到 FetchContent。
-        val capstoneSrc = providers.environmentVariable("CAPSTONE_SOURCE_DIR")
-            .orElse(providers.gradleProperty("capstone.sourceDir"))
-            .orNull
-        if (!capstoneSrc.isNullOrBlank() && file(capstoneSrc).exists()) {
-            externalNativeBuild {
-                cmake {
+        // 原生依赖走环境变量注入，避免把绝对路径写死进仓库：
+        //   CAPSTONE_LIB_DIR  预编译 capstone（优先，省 6~7 分钟）
+        //   CAPSTONE_SOURCE_DIR  源码目录（次选）
+        // 都没有时 CMakeLists 回退到 FetchContent。
+        val capstoneLib = providers.environmentVariable("CAPSTONE_LIB_DIR").orNull
+        val capstoneSrc = providers.environmentVariable("CAPSTONE_SOURCE_DIR").orNull
+        externalNativeBuild {
+            cmake {
+                if (!capstoneLib.isNullOrBlank() && file(capstoneLib).exists()) {
+                    arguments += "-DCAPSTONE_LIB_DIR=$capstoneLib"
+                } else if (!capstoneSrc.isNullOrBlank() && file(capstoneSrc).exists()) {
                     arguments += "-DCAPSTONE_SOURCE_DIR=$capstoneSrc"
                 }
             }

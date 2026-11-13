@@ -129,6 +129,21 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           cache: gradle
 
+      # Gradle build cache：native 编译产物（.cxx）与 Java 编译结果跨构建复用。
+      # 这是把 6~7 分钟 native 编译变成"没改就秒过"的关键。
+      - name: Cache gradle build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            android/.gradle
+            android/app/.cxx
+            android/app/build
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/app/src/main/cpp/**') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -141,8 +156,54 @@ jobs:
           sdkmanager --install "cmake;3.22.1" "ndk;28.2.13676358"
           echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
 
-      # capstone 在 CMake configure 阶段从 GitHub clone，网络慢时能吃掉 3~4 分钟。
-      # 预热到固定路径，再用 CAPSTONE_SOURCE_DIR 指过去（CMakeLists 已支持）。
+      # capstone 从源码编译两套 ABI 要 6~7 分钟（日志实测：03:43:03→03:49:50 无输出）。
+      # 这里预先编译成静态库并缓存，后续构建直接复用（CMakeLists 优先读 CAPSTONE_LIB_DIR）。
+      # 只开 ARM/AArch64，能再省一半。
+      - name: Cache prebuilt capstone
+        id: capstone_lib
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/capstone-prebuilt
+          key: capstone-prebuilt-5.0.1-arm-${{ runner.os }}
+
+      - name: Build capstone static libs
+        if: steps.capstone_lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          SRC=.cache/capstone
+          OUT=.cache/capstone-prebuilt
+          [[ -d $SRC ]] || git clone --depth 1 --branch 5.0.1 \
+            https://github.com/capstone-engine/capstone.git $SRC
+
+          NDK=$(ls -d $ANDROID_HOME/ndk/* | tail -1)
+          for abi in arm64-v8a armeabi-v7a; do
+            case $abi in
+              arm64-v8a)   TRIPLE=aarch64-linux-android; API=21 ;;
+              armeabi-v7a) TRIPLE=armv7a-linux-androideabi; API=21 ;;
+            esac
+            BUILD=.cache/capstone-build/$abi
+            cmake -S $SRC -B $BUILD \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-$API \
+              -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF \
+              -DCAPSTONE_ARM_SUPPORT=ON -DCAPSTONE_ARM64_SUPPORT=ON \
+              -DCAPSTONE_X86_SUPPORT=OFF -DCAPSTONE_MIPS_SUPPORT=OFF \
+              -DCAPSTONE_PPC_SUPPORT=OFF -DCAPSTONE_SPARC_SUPPORT=OFF \
+              -DCAPSTONE_SYSZ_SUPPORT=OFF -DCAPSTONE_XCORE_SUPPORT=OFF \
+              -DCAPSTONE_M68K_SUPPORT=OFF -DCAPSTONE_TMS320C64X_SUPPORT=OFF \
+              -DCAPSTONE_M680X_SUPPORT=OFF -DCAPSTONE_EVM_SUPPORT=OFF \
+              -DCAPSTONE_BUILD_STATIC=ON -DCAPSTONE_BUILD_SHARED=OFF \
+              -DCAPSTONE_BUILD_TESTS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF \
+              -DCMAKE_BUILD_TYPE=Release > /dev/null
+            cmake --build $BUILD --target capstone-static -j"$(nproc)" > /dev/null
+            mkdir -p $OUT/$abi
+            find $BUILD -name 'libcapstone.a' -exec cp {} $OUT/$abi/ \;
+            ls -lh $OUT/$abi/
+          done
+          mkdir -p $OUT/include
+          cp -r $SRC/include/* $OUT/include/
+          du -sh $OUT
+
       - name: Cache capstone source
         id: capstone
         uses: actions/cache@v4
@@ -245,15 +306,27 @@ jobs:
             || { echo "::error::keytool 校验失败：ANDROID_STORE_PASSWORD 或别名($ALIAS)不对"; exit 1; }
           echo "keystore OK, alias=$ALIAS"
 
+      # Flutter 的 kernel_snapshot / AOT 产物缓存在 build/ 下；命中后 AOT 从 ~3min 降到几十秒。
+      # key 带 dart 源码哈希，改代码自动失效（但没改代码的重跑会很快）。
+      - name: Cache flutter build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/app/intermediates/flutter
+            build/app/outputs/flutter-apk
+          key: flutterbuild-${{ runner.os }}-${{ matrix.flavor }}-${{ matrix.build_type }}-${{ hashFiles('lib/**/*.dart', 'pubspec.lock') }}
+          restore-keys: |
+            flutterbuild-${{ runner.os }}-${{ matrix.flavor }}-${{ matrix.build_type }}-
+
       - name: Build APK
         env:
-          CAPSTONE_SOURCE_DIR: ${{ github.workspace }}/.cache/capstone
+          CAPSTONE_LIB_DIR: ${{ github.workspace }}/.cache/capstone-prebuilt
         run: |
           set -euo pipefail
           echo "::group::前置检查"
-          echo "capstone: $CAPSTONE_SOURCE_DIR  exists=$([[ -d $CAPSTONE_SOURCE_DIR ]] && echo yes || echo no)"
+          echo "capstone prebuilt: $CAPSTONE_LIB_DIR  exists=$([[ -d $CAPSTONE_LIB_DIR ]] && echo yes || echo no)"
+          ls -R "$CAPSTONE_LIB_DIR" 2>/dev/null | head -20 || true
           echo "NDK: $(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | tail -1)"
-          echo "ABI: (见 build.gradle.kts abiFilters)"
           echo "::endgroup::"
           echo "build-start: $(date -u +%H:%M:%S)"
           set -o pipefail
