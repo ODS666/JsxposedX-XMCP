@@ -122,12 +122,31 @@ jobs:
             echo "::error::Aliyun mirrors still present"; exit 1
           fi
 
-      - name: Setup JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+      # runner 镜像自带 Temurin JDK 17（/usr/lib/jvm），setup-java 每次要下载/解压 ~60s。
+      # 这里直接用系统 JDK，只做校验。
+      - name: Use preinstalled JDK 17
+        run: |
+          set -euo pipefail
+          JDK=$(ls -d /usr/lib/jvm/temurin-17-jdk-amd64 2>/dev/null \
+             || ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1 \
+             || echo "")
+          if [[ -z "$JDK" ]]; then
+            echo "::error::镜像里没有 JDK 17，需要回退到 actions/setup-java"
+            exit 1
+          fi
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
+
+      # Gradle 依赖缓存：只缓 ~/.gradle/caches/modules-2（jar 本体），
+      # 不缓 transforms/build-cache 这类大而低命中率的部分。
+      - name: Cache gradle modules
+        uses: actions/cache@v4
         with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+          path: ~/.gradle/caches/modules-2
+          key: gradle-mod-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties') }}
+          restore-keys: |
+            gradle-mod-${{ runner.os }}-
 
       # 只缓存真正能省时间的产物：
       #   android/app/.cxx        CMake 的编译产物（省 native 重编）
