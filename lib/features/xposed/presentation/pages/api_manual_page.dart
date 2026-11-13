@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:go_router/go_router.dart';
 
 class ApiManualPage extends HookWidget {
   const ApiManualPage({super.key});
@@ -27,13 +26,6 @@ class ApiManualPage extends HookWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('JsxposedX API'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => context.push('/aiApiManual/xposed'),
-            icon: const Icon(Icons.auto_awesome),
-            label: Text("AI"),
-          ),
-        ],
       ),
       body: switch (snapshot) {
         AsyncSnapshot(hasError: true) => Center(

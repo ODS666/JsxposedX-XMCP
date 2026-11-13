@@ -113,6 +113,8 @@ class DesktopBridgeForegroundService : Service() {
 
         // ---- MCP 扩展方法优先（scope.* / script.push / hook.status / device.network / app.restart）----
         mcpExtras?.handle(method, params)?.let { return it }
+        // 逆向分析工具（apk.* / so.* / device.screenshot / doc.apiManual）
+        mcpTools?.handle(method, params)?.let { return it }
 
         return try {
             when (method) {
@@ -349,16 +351,63 @@ class DesktopBridgeForegroundService : Service() {
     private fun shellExec(params: Map<String, Any?>?): Map<String, Any?> {
         val command = requireString(params, "command")
         val useSu = params?.get("useSu") as? Boolean ?: true
+        val timeoutSec = (params?.get("timeoutSec") as? Number)?.toLong() ?: 100L
+
         return try {
-            val process = Runtime.getRuntime().exec(if (useSu) arrayOf("su", "-c", command) else arrayOf("sh", "-c", command))
-            val finished = process.waitFor(100, TimeUnit.SECONDS)
+            val process = Runtime.getRuntime().exec(
+                if (useSu) arrayOf("su", "-c", command) else arrayOf("sh", "-c", command)
+            )
+
+            // 必须先并发读走 stdout/stderr，再 waitFor。
+            // 原实现是 waitFor 之后才 readText —— 命令输出超过管道缓冲（约 64KB）时，
+            // 子进程会阻塞在 write 上永远不退出，waitFor 等满 100 秒超时，
+            // 期间这个连接的所有请求全部排队。这就是之前"所有方法都超时"的真凶。
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            val readerOut = Thread {
+                runCatching {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { outBuf.append(it).append('\n') }
+                    }
+                }
+            }.apply { isDaemon = true; name = "shell-out" }
+            val readerErr = Thread {
+                runCatching {
+                    process.errorStream.bufferedReader().useLines { lines ->
+                        lines.forEach { errBuf.append(it).append('\n') }
+                    }
+                }
+            }.apply { isDaemon = true; name = "shell-err" }
+
+            readerOut.start()
+            readerErr.start()
+
+            val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (finished) {
-                val stdout = process.inputStream.bufferedReader().readText()
-                val stderr = process.errorStream.bufferedReader().readText()
-                success(mapOf("exitCode" to process.exitValue(), "stdout" to stdout, "stderr" to stderr))
+                readerOut.join(2000)
+                readerErr.join(2000)
+                success(
+                    mapOf(
+                        "exitCode" to process.exitValue(),
+                        "stdout" to outBuf.toString(),
+                        "stderr" to errBuf.toString(),
+                    )
+                )
             } else {
+                // 先 destroy 再 destroyForcibly：su 子进程有时不响应 SIGTERM
                 process.destroy()
-                fail("INTERNAL_ERROR", "Shell command timed out")
+                if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+                readerOut.join(1000)
+                readerErr.join(1000)
+                success(
+                    mapOf(
+                        "exitCode" to -1,
+                        "timedOut" to true,
+                        "stdout" to outBuf.toString(),
+                        "stderr" to errBuf.toString() +
+                            "\n[timeout after ${timeoutSec}s]",
+                    )
+                )
             }
         } catch (e: Exception) {
             success(mapOf("exitCode" to -1, "stdout" to "", "stderr" to (e.message ?: "")))

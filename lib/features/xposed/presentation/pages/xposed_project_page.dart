@@ -27,6 +27,15 @@ class XposedProjectPage extends HookConsumerWidget {
 
   const XposedProjectPage({super.key, required this.packageName});
 
+  /// 页面每次可见时刷新脚本列表。
+  ///
+  /// 原实现只在「本页发起导入/新建」之后 invalidate，所以 AI（原版）或
+  /// MCP（现在）从外部写入的脚本不会出现在列表里 —— 必须退出重进才能看到。
+  /// 这里用 AppLifecycleListener + 首次挂载刷新兜底。
+  void _refreshScripts(WidgetRef ref) {
+    ref.invalidate(jsScriptsProvider(packageName: packageName));
+  }
+
   void _handleImportScript(BuildContext context, WidgetRef ref) {
     FilePickerUtil.pickMultipleFiles(
       type: FileType.custom,
@@ -86,6 +95,20 @@ class XposedProjectPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 进入页面先刷一次，兜住「外部写入后直接进来」的情况
+    useEffect(() {
+      _refreshScripts(ref);
+      return null;
+    }, [packageName]);
+
+    // App 从后台回到前台时也刷一次（MCP 常在后台写入）
+    useEffect(() {
+      final listener = AppLifecycleListener(
+        onResume: () => _refreshScripts(ref),
+      );
+      return listener.dispose;
+    }, [packageName]);
+
     final scriptsAsync = ref.watch(jsScriptsProvider(packageName: packageName));
 
     return Scaffold(

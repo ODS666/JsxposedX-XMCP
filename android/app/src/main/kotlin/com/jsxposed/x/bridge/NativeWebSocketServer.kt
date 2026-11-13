@@ -23,6 +23,18 @@ class NativeWebSocketServer(
     private val TAG = "NativeWebSocketServer"
     private val gson = Gson()
     private val connections = CopyOnWriteArraySet<BridgeWebSocket>()
+
+    /**
+     * 请求处理线程池。
+     *
+     * 必须与 NanoWSD 的 IO 线程隔离：业务里有 shell.exec（可能等 root 授权）、
+     * jadx 反编译（可能几十秒）这类长任务，同步跑会把连接卡死。
+     * 用固定 8 线程 + 无界队列，够并发处理多个 MCP 客户端的请求。
+     */
+    private val worker: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newFixedThreadPool(8) { r ->
+            Thread(r, "jsx-ws-worker").apply { isDaemon = true }
+        }
     // 与 lib/core/transport/jsxposed_protocol.dart 的 jsxposedProtocolVersion = '1.0' 对齐
     private val jsxposedVersion = "1.0"
 
@@ -46,35 +58,52 @@ class NativeWebSocketServer(
         }
 
         override fun onMessage(message: NanoWSD.WebSocketFrame) {
-            try {
-                val text = message.textPayload
-                
-                val request = gson.fromJson(text, Map::class.java) as Map<String, Any?>
-                if (!authorize(request)) {
-                    send(gson.toJson(mapOf(
-                        "type" to "response",
-                        "id" to (request["id"] as? String),
-                        "success" to false,
-                        "error" to mapOf("errorCode" to "UNAUTHORIZED", "errorMessage" to "token mismatch")
-                    )))
-                    return
-                }
-
-                val response = handleRequest(request)
-                
-                val responseJson = gson.toJson(response)
-                send(responseJson)
+            val text = try {
+                message.textPayload
             } catch (e: Exception) {
-                Log.e(TAG, "Error handling message", e)
-                val errorResponse = mapOf(
-                    "success" to false,
-                    "error" to (e.message ?: "Unknown error")
-                )
-                try {
-                    send(gson.toJson(errorResponse))
-                } catch (sendError: IOException) {
-                    Log.e(TAG, "Failed to send error response", sendError)
+                Log.e(TAG, "read payload failed", e)
+                return
+            }
+
+            // 关键：绝不能在 NanoWSD 的 IO 线程上同步跑业务逻辑。
+            // 之前 shell.exec 里的 `su -c` 一旦挂住（等 root 授权/命令不返回），
+            // 这条连接的处理线程就被永久占用，后续所有请求全部排队超时。
+            // 这里改成丢到独立线程池，IO 线程立刻返回。
+            try {
+                worker.execute {
+                    try {
+                        val request = gson.fromJson(text, Map::class.java) as Map<String, Any?>
+                        if (!authorize(request)) {
+                            send(gson.toJson(mapOf(
+                                "type" to "response",
+                                "id" to (request["id"] as? String),
+                                "success" to false,
+                                "error" to mapOf("errorCode" to "UNAUTHORIZED", "errorMessage" to "token mismatch")
+                            )))
+                            return@execute
+                        }
+
+                        val response = handleRequest(request)
+                        send(gson.toJson(response))
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error handling message", e)
+                        try {
+                            send(gson.toJson(mapOf(
+                                "type" to "response",
+                                "id" to null,
+                                "success" to false,
+                                "error" to mapOf(
+                                    "errorCode" to "INTERNAL_ERROR",
+                                    "errorMessage" to (e.message ?: e.javaClass.simpleName)
+                                )
+                            )))
+                        } catch (sendError: IOException) {
+                            Log.e(TAG, "Failed to send error response", sendError)
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "dispatch failed", e)
             }
         }
 
@@ -182,5 +211,6 @@ class NativeWebSocketServer(
             }
         }
         connections.clear()
+        worker.shutdownNow()
     }
 }
