@@ -248,22 +248,6 @@ jobs:
           cp -r $SRC/include/* $OUT/include/
           du -sh $OUT
 
-      - name: Cache capstone source
-        id: capstone
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}/.cache/capstone
-          key: capstone-5.0.1-shallow
-
-      - name: Prefetch capstone
-        if: steps.capstone.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p .cache
-          # 浅克隆 + 只取 tag，比 FetchContent 的完整 clone 快得多
-          git clone --depth 1 --branch 5.0.1 https://github.com/capstone-engine/capstone.git .cache/capstone
-          du -sh .cache/capstone
-
       - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
         with:
