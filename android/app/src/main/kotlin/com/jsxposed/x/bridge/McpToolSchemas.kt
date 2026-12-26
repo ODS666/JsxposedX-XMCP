@@ -51,6 +51,7 @@ object McpToolSchemas {
         "jsx_apk_search" to "apk.search",
         "jsx_smali" to "apk.smali",
         "jsx_decompile" to "apk.decompile",
+        "jsx_so_crash_report" to "so.crash_report",
         "jsx_so_info" to "so.info",
         "jsx_so_symbols" to "so.symbols",
         "jsx_so_strings" to "so.strings",
@@ -129,6 +130,14 @@ object McpToolSchemas {
         Tool("jsx_decompile", "用 jadx 反编译成 Java 源码（首次较慢）。",
             s(mapOf("packageName" to str("包名"), "className" to str("完整类名")),
                 listOf("packageName", "className"))),
+        Tool("jsx_so_crash_report", "离线汇总一份脱敏 Android native 崩溃栈的 ABI、信号、SO 栈帧及 Build ID；不读取进程，不定位源码行。", s(
+            mapOf(
+                "trace" to str("单次崩溃的文本栈，最多 131072 字符"),
+                "library" to str("可选，只看指定文件名，例如 libdemo.so"),
+                "expectedBuildId" to str("可选，核对该库符号文件对应的十六进制 Build ID；同时提供 library"),
+            ),
+            listOf("trace"),
+        )),
         Tool("jsx_so_info", "解析 SO 的 ELF 头。",
             s(mapOf("packageName" to str("包名"),
                     "soPath" to str("APK 内路径，如 lib/arm64-v8a/libfoo.so")),
@@ -157,8 +166,13 @@ object McpToolSchemas {
                 "query" to str("搜索"), "paused" to bool("暂停"),
                 "autoScroll" to bool("自动滚动"),
             ))),
-        Tool("jsx_logs", "拉取历史日志。", s(mapOf("limit" to num("条数")))),
-        Tool("jsx_events", "读设备主动推送的事件。", s(mapOf("limit" to num("条数")))),
+        Tool("jsx_logs", "只读旧版历史库；不是当前手机日志。需要旧版会话 ID。", s(
+            mapOf(
+                "conversationId" to str("旧版会话 ID，不能用应用包名代替"),
+                "limit" to mapOf("type" to "integer", "minimum" to 1, "maximum" to 500),
+            ),
+            listOf("conversationId"),
+        )),
         Tool("jsx_scope", "LSPosed 作用域：list / add / remove。",
             s(mapOf(
                 "action" to en("操作", listOf("list", "add", "remove")),
@@ -166,7 +180,7 @@ object McpToolSchemas {
             ))),
         Tool("jsx_hook_status", "汇总注入状态：service 连接、能力位、作用域。",
             s(mapOf("packageName" to str("包名")))),
-        Tool("jsx_diagnose", "「为什么没注入」诊断：service、modules 表、scope、logcat、版本。",
+        Tool("jsx_diagnose", "兼容别名，与 jsx_hook_status 返回相同状态，不做额外诊断。",
             s(mapOf("packageName" to str("包名")))),
         Tool("jsx_mcp_config", "生成可粘贴的 MCP 客户端配置（三种地址变体）。",
             s(mapOf("serverPath" to str("mcp-server.mjs 路径（HTTP 模式可忽略）")))),
@@ -176,6 +190,40 @@ object McpToolSchemas {
                 "content" to str("frpc.ini 全文（action=save）"),
             ))),
     )
+
+    private val byName = list.associateBy { it.name }
+
+    // Validate the published flat schema before dispatch. Do not echo argument values.
+    fun argumentError(name: String, args: Map<String, Any?>): String? {
+        val schema = byName[name]?.schema ?: return null
+        val properties = schema["properties"] as Map<*, *>
+        val required = schema["required"] as List<*>
+        for (key in required) {
+            val value = args[key]
+            if (value == null || (value is String && value.isBlank())) return "缺少必填字段: $key"
+        }
+        for ((key, value) in args) {
+            // Leave compatibility extensions to the existing handlers.
+            val rule = properties[key] as? Map<*, *> ?: continue
+            val valid = when (rule["type"]) {
+                "string" -> value is String
+                "boolean" -> value is Boolean
+                "number" -> value is Number && value.toDouble().isFinite()
+                "integer" -> value is Number && value.toDouble() % 1.0 == 0.0
+                else -> true
+            }
+            if (!valid) return "字段类型错误: $key，应为 ${rule["type"]}"
+            val allowed = rule["enum"] as? List<*>
+            if (allowed != null && value !in allowed) return "枚举值无效: $key"
+            if (value is Number) {
+                val min = rule["minimum"] as? Number
+                val max = rule["maximum"] as? Number
+                if (min != null && value.toDouble() < min.toDouble()) return "$key 不能小于 $min"
+                if (max != null && value.toDouble() > max.toDouble()) return "$key 不能大于 $max"
+            }
+        }
+        return null
+    }
 
     /** MCP tools/list 要求的格式 */
     val TOOLS: List<Map<String, Any?>> = list.map {

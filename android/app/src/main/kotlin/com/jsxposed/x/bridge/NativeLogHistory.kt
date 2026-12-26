@@ -9,9 +9,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * 历史日志（纯原生直读 Drift SQLite，不依赖 Flutter 引擎）。
- * 库文件：context.filesDir/jsxposedx_ai.sqlite（与 lib/features/ai/.../ai_database.dart 一致）。
- * 协议对齐 lib/core/transport/android_desktop_bridge_server.dart 的 log.query / log.delete_history。
+ * Legacy database only. Never silently fall back to the current private store.
  */
 class NativeLogHistory(context: Context) {
 
@@ -24,7 +22,7 @@ class NativeLogHistory(context: Context) {
             SQLiteDatabase.openDatabase(
                 dbFile.absolutePath, null,
                 SQLiteDatabase.OPEN_READONLY
-            ).also { it.enableWriteAheadLogging() }
+            )
         } catch (e: Exception) {
             Log.e(TAG, "open db failed", e)
             null
@@ -43,7 +41,7 @@ class NativeLogHistory(context: Context) {
         val beforeId = (params?.get("beforeId") as? Number)?.toInt()
         val limit = ((params?.get("limit") as? Number)?.toInt() ?: 100).coerceIn(1, 500)
 
-        val db = openDb() ?: return mapOf("conversationId" to conversationId, "logs" to emptyList<Map<String, Any?>>())
+        val db = openDb() ?: return mapOf("error" to "Legacy history unavailable; check current records on the device")
 
         val selection = StringBuilder("conversation_id = ?")
         val args = mutableListOf<String>()
@@ -92,28 +90,11 @@ class NativeLogHistory(context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "query failed", e)
+            return mapOf("error" to "Cannot read legacy history")
         } finally {
             db.close()
         }
-        return mapOf("conversationId" to conversationId, "logs" to logs)
-    }
-
-    /**
-     * 删除会话历史。返回 {deleted:true}。
-     */
-    fun deleteHistory(params: Map<String, Any?>?): Map<String, Any?> {
-        val conversationId = params?.get("conversationId") as? String
-            ?: return mapOf("error" to "Missing required string parameter: conversationId")
-        val db = openDb() ?: return mapOf("deleted" to true)
-        try {
-            db.execSQL("DELETE FROM script_logs WHERE conversation_id = ?", arrayOf(conversationId))
-            db.execSQL("DELETE FROM script_runs WHERE conversation_id = ?", arrayOf(conversationId))
-        } catch (e: Exception) {
-            Log.e(TAG, "delete failed", e)
-        } finally {
-            db.close()
-        }
-        return mapOf("deleted" to true)
+        return mapOf("conversationId" to conversationId, "logs" to logs, "sourceDatabase" to "legacy")
     }
 
     // ---------- 工具 ----------
@@ -122,6 +103,7 @@ class NativeLogHistory(context: Context) {
         timeZone = TimeZone.getTimeZone("UTC")
     }
 
+    @Synchronized
     private fun formatIso(epochMillis: Long): String = isoFmt.format(java.util.Date(epochMillis))
 
     /** ISO8601 -> unix 秒（Drift 用 INTEGER 秒存储）。解析失败返回 null。 */

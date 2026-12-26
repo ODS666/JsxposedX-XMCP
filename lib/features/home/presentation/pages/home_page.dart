@@ -29,7 +29,6 @@ class HomePage extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentIndex = useState(0);
-    final colorScheme = context.colorScheme;
     final bottomBarHeight = 60.h;
 
     final versionCode = useState(0);
@@ -38,7 +37,7 @@ class HomePage extends HookConsumerWidget {
     final pages = [const HomeTab(), const ProjectTab(), const SettingsTab()];
 
     final tabTitles = [
-      context.l10n.home,
+      'JsXposedX',
       context.l10n.project,
       context.l10n.settings,
     ];
@@ -107,6 +106,9 @@ class HomePage extends HookConsumerWidget {
         actions: [
           switch (currentIndex.value) {
             0 => IconButton(
+              tooltip: Localizations.localeOf(context).languageCode == 'zh'
+                  ? '切换明暗模式'
+                  : 'Toggle theme',
               onPressed: () {
                 ref.read(themeProvider.notifier).toggleTheme();
               },
@@ -152,7 +154,7 @@ class HomePage extends HookConsumerWidget {
             _ => SizedBox.shrink(),
           },
         ],
-        centerTitle: true,
+        centerTitle: currentIndex.value != 0,
       ),
       body: Padding(
         padding: EdgeInsets.symmetric(vertical: 8, horizontal: 10),

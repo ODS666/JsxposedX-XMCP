@@ -42,7 +42,51 @@ class ScriptLogDatabase extends _$ScriptLogDatabase {
 
   @override
   int get schemaVersion => 1;
+
+  // Additive, no table rewrite or version reset. Also covers existing installs.
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    beforeOpen: (_) async {
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_logs_session_time ON script_logs(conversation_id, timestamp DESC, id DESC)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_logs_time ON script_logs(timestamp DESC, id DESC)',
+      );
+    },
+  );
+
+  /// One snapshot, no messages, identifiers or stack traces.
+  Future<LogHealth> readHealth() async {
+    final row = await customSelect(healthSql).getSingle();
+    final seconds = row.readNullable<int>('latest');
+    return (
+      logs: row.read<int>('logs'),
+      runs: row.read<int>('runs'),
+      running: row.read<int>('running'),
+      interrupted: row.read<int>('interrupted'),
+      latest: seconds == null ? null : DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+  }
 }
+
+typedef LogHealth = ({
+  int logs,
+  int runs,
+  int running,
+  int interrupted,
+  DateTime? latest,
+});
+
+const healthSql = '''
+SELECT
+  (SELECT COUNT(*) FROM script_logs) AS logs,
+  (SELECT MAX(timestamp) FROM script_logs) AS latest,
+  COUNT(*) AS runs,
+  COUNT(CASE WHEN status = 'running' THEN 1 END) AS running,
+  COUNT(CASE WHEN status = 'interrupted' THEN 1 END) AS interrupted
+FROM script_runs
+''';
 
 LazyDatabase _open() {
   return LazyDatabase(() async {

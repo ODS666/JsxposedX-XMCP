@@ -13,6 +13,7 @@ import 'package:JsxposedX/features/home/presentation/widgets/settings_community_
 import 'package:JsxposedX/features/home/presentation/widgets/settings_section.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/settings_tile.dart';
 import 'package:JsxposedX/features/home/presentation/widgets/theme_color_picker.dart';
+import 'package:JsxposedX/features/home/presentation/widgets/log_health_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -20,7 +21,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 const String _projectUrl = 'https://jsxposed.org';
-const String _repositoryUrl = 'https://github.com/dugongzi/JsxposedX';
+const String _repositoryUrl = 'https://github.com/ODS666/JsxposedX-XMCP';
 
 /// 设置 Tab
 class SettingsTab extends HookConsumerWidget {
@@ -68,6 +69,19 @@ class SettingsTab extends HookConsumerWidget {
                 icon: Icons.color_lens_rounded,
                 title: context.l10n.themeColor,
                 onTap: () => ThemeColorPicker.show(context),
+              ),
+              const SettingsDivider(),
+              SettingsTile(
+                icon: Icons.monitor_heart_outlined,
+                title: context.isChinese ? '本地日志诊断' : 'Local log diagnostics',
+                subtitle: context.isChinese ? '运行记录、中断次数与最近写入' : 'Runs, interruptions and latest log',
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  showDragHandle: true,
+                  builder: (_) => const LogHealthSheet(),
+                ),
               ),
               const SettingsDivider(),
             ],

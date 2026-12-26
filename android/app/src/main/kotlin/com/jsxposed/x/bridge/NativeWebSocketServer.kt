@@ -50,8 +50,9 @@ class NativeWebSocketServer(
      *   ws://ip:8765            （旧客户端 / 事件推送）
      *   http://ip:8765/mcp      （MCP streamable-http，客户端只填 URL）
      */
+    private val reporter = DesktopConnectionReporter { connections.size }
     private val mcpHttp by lazy {
-        McpHttpHandler(requestHandler, deviceInfo, jsxToken)
+        McpHttpHandler(requestHandler, deviceInfo, jsxToken, reporter.activity)
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -66,7 +67,7 @@ class NativeWebSocketServer(
     inner class BridgeWebSocket(handshake: IHTTPSession) : NanoWSD.WebSocket(handshake) {
         override fun onOpen() {
             connections.add(this)
-            DesktopConnectionReporter.report(connections.size)
+            reporter.socketsChanged()
         }
 
         override fun onClose(
@@ -75,7 +76,7 @@ class NativeWebSocketServer(
             initiatedByRemote: Boolean
         ) {
             connections.remove(this)
-            DesktopConnectionReporter.report(connections.size)
+            reporter.socketsChanged()
         }
 
         override fun onMessage(message: NanoWSD.WebSocketFrame) {
@@ -232,6 +233,7 @@ class NativeWebSocketServer(
             }
         }
         connections.clear()
+        reporter.stop()
         worker.shutdownNow()
     }
 }

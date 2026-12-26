@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:JsxposedX/common/pages/toast.dart';
 import 'package:JsxposedX/core/extensions/context_extensions.dart';
-import 'package:JsxposedX/core/transport/android_desktop_bridge_server.dart';
+import 'package:JsxposedX/features/home/presentation/widgets/connection_panel.dart';
 import 'package:JsxposedX/core/transport/jsxposed_protocol.dart';
 import 'package:JsxposedX/core/utils/url_helper.dart';
 import 'package:flutter/material.dart';
@@ -15,10 +15,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 /// MCP 接入指南页。
 ///
-/// 设备端的 WebSocket 桥（8765）就是 MCP 的传输层；电脑端跑一个
-/// 转接进程把 stdio 上的 MCP 请求翻译成这套协议。这里把 agent 需要
-/// 的几项信息（局域网地址、端口、鉴权 token、可用工具）直接摊在 UI 上，
-/// 不用再去翻日志。
+/// HTTP 统计近期活动，WebSocket 统计打开的连接，FRP 单独展示。
 class McpGuidePage extends HookConsumerWidget {
   const McpGuidePage({super.key});
 
@@ -33,21 +30,63 @@ class McpGuidePage extends HookConsumerWidget {
     // 内网穿透状态：null = 还没读到
     final tunnel = useState<Map<String, dynamic>?>(null);
     final downloading = useState(false);
+    final revision = useRef(0);
+    final refreshing = useState(true);
+    final changing = useState(false);
+
+    Future<void> refresh() async {
+      if (!context.mounted) return;
+      final current = ++revision.value;
+      refreshing.value = true;
+      final next = await _tunnelCall(
+        {'action': 'status'},
+        timeout: const Duration(seconds: 15),
+      );
+      if (context.mounted && current == revision.value) {
+        tunnel.value = next ?? {'error': 'NO_RESPONSE'};
+        refreshing.value = false;
+      }
+    }
+
+    final addressRequest = useRef(0);
+    final tokenRequest = useRef(0);
+    final readingToken = useState(true);
+    final scanning = useState(true);
+
+    Future<void> scanAddresses() async {
+      final request = ++addressRequest.value;
+      scanning.value = true;
+      final next = await _localIps();
+      if (!context.mounted || request != addressRequest.value) return;
+      if (!next.contains(selectedIp.value)) {
+        selectedIp.value = next.isEmpty ? null : next.first;
+      }
+      ips.value = next;
+      scanning.value = false;
+    }
+
+    Future<void> readToken() async {
+      final request = ++tokenRequest.value;
+      showToken.value = false;
+      readingToken.value = true;
+      final next = await _readToken();
+      if (!context.mounted || request != tokenRequest.value) return;
+      token.value = next;
+      readingToken.value = false;
+    }
 
     useEffect(() {
-      var alive = true;
-      _localIps().then((v) {
-        if (!alive) return;
-        ips.value = v;
-        selectedIp.value = v.isEmpty ? null : v.first;
-      });
-      _readToken().then((v) {
-        if (alive) token.value = v;
-      });
-      _fetchTunnel().then((v) {
-        if (alive) tunnel.value = v;
-      });
-      return () => alive = false;
+      unawaited(scanAddresses());
+      unawaited(readToken());
+      unawaited(refresh());
+      final lifecycle = AppLifecycleListener(
+        onInactive: () => showToken.value = false,
+        onResume: () {
+          unawaited(scanAddresses());
+          if (!refreshing.value && !changing.value) unawaited(refresh());
+        },
+      );
+      return lifecycle.dispose;
     }, const []);
 
     final host = selectedIp.value ?? '127.0.0.1';
@@ -57,48 +96,63 @@ class McpGuidePage extends HookConsumerWidget {
     // HTTP 直连：客户端只填一个 URL，不需要电脑上跑任何脚本
     final httpUrl = 'http://$host:$jsxposedWebSocketPort/mcp';
     final variants = <_ConnVariant>[
-      _ConnVariant(
-        label: '局域网 HTTP',
-        url: httpUrl,
-        json: _buildHttpConfigJson(httpUrl),
-      ),
+      if (ipList.isNotEmpty)
+        _ConnVariant(
+          label: '局域网 HTTP',
+          url: httpUrl,
+          json: _buildHttpConfigJson(httpUrl),
+        ),
       _ConnVariant(
         label: 'USB 转发',
         url: 'http://127.0.0.1:8765/mcp',
-        json: _buildHttpConfigJson(
-          'http://127.0.0.1:8765/mcp',
-          comment: '先执行 adb forward tcp:8765 tcp:8765',
-        ),
+        json: _buildHttpConfigJson('http://127.0.0.1:8765/mcp'),
       ),
-      if ((token.value ?? '').isNotEmpty)
+      if (!readingToken.value && (token.value ?? '').isNotEmpty)
         _ConnVariant(
-          label: '带鉴权',
+          label: ipList.isEmpty ? 'USB 带鉴权' : '带鉴权',
+          sensitive: true,
           url: httpUrl,
           json: _buildHttpConfigJson(httpUrl, tokenValue: token.value),
         ),
     ];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('MCP 接入')),
+      appBar: AppBar(
+        centerTitle: true,
+        title: const Text('MCP 接入'),
+        actions: [
+          IconButton(
+            tooltip: '重新检测网络地址',
+            onPressed: scanning.value ? null : scanAddresses,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 32.h),
         children: [
+          const ConnectionPanel(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 16),
+            child: Text(
+              '统计包含局域网、USB 和穿透。未回传会话 ID 时按来源估算，不代表设备数。',
+              style: TextStyle(fontSize: 12, height: 1.5, color: context.colorScheme.onSurfaceVariant),
+            ),
+          ),
           _SectionCard(
             title: '连接地址',
-            subtitle: '电脑端 agent 用这个地址连手机',
+            icon: Icons.link_rounded,
+            open: true,
+            subtitle: scanning.value
+                ? '正在检测网络地址…'
+                : (ipList.isEmpty ? '未找到局域网地址，仅显示 USB 转发地址' : '点击右侧图标复制地址'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ValueListenableBuilder<int>(
-                  valueListenable: AndroidDesktopBridgeServer.instance.clientCount,
-                  builder: (context, count, _) => _StatusRow(
-                    ok: count > 0,
-                    text: count > 0 ? '已连接 $count 个客户端' : '暂无客户端连接',
-                  ),
-                ),
-                SizedBox(height: 12.h),
+                if (scanning.value) const LinearProgressIndicator(),
                 if (ipList.length > 1) ...[
                   DropdownButtonFormField<String>(
+                    key: ValueKey(ipList.join(',')),
                     value: selectedIp.value,
                     decoration: const InputDecoration(
                       labelText: '网卡地址',
@@ -114,10 +168,12 @@ class McpGuidePage extends HookConsumerWidget {
                   SizedBox(height: 12.h),
                 ],
                 // MCP 主入口：HTTP（客户端只填这个）
-                _CopyRow(label: 'MCP (HTTP)', value: 'http://$host:$jsxposedWebSocketPort/mcp'),
-                SizedBox(height: 8.h),
-                _CopyRow(label: 'WebSocket', value: wsUrl),
-                if (ipList.isEmpty) ...[
+                if (!scanning.value) ...[
+                  _CopyRow(label: 'MCP (HTTP)', value: httpUrl),
+                  SizedBox(height: 8.h),
+                  _CopyRow(label: 'WebSocket', value: wsUrl),
+                ],
+                if (!scanning.value && ipList.isEmpty) ...[
                   SizedBox(height: 10.h),
                   Text(
                     '没有取到局域网地址，请确认已连 WiFi。也可用 USB 转发：\n'
@@ -135,14 +191,234 @@ class McpGuidePage extends HookConsumerWidget {
           ),
           SizedBox(height: 14.h),
           _SectionCard(
+            title: '内网穿透',
+            icon: Icons.public_rounded,
+            subtitle: _tunnelSummary(tunnel.value),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 隧道状态通过原生通道读取，不计入 HTTP 会话。
+                _StatusRow(
+                  ok: tunnel.value?['connected'] == true,
+                  text: '状态来自 frpc 日志，不代表已有客户端。请勿将未鉴权服务暴露到公网。',
+                ),
+                SizedBox(height: 8.h),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: refreshing.value || changing.value ? null : refresh,
+                      icon: Icon(Icons.refresh_rounded, size: 15.sp),
+                      label: Text(refreshing.value ? '刷新中…' : '刷新',
+                          style: TextStyle(fontSize: 12.sp)),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    if (tunnel.value?['binaryInstalled'] == true) ...[
+                      SizedBox(width: 6.w),
+                      TextButton.icon(
+                        onPressed: changing.value || refreshing.value
+                            ? null
+                            : () async {
+                                if (changing.value || refreshing.value) return;
+                                changing.value = true;
+                                try {
+                                  await _tunnelAction(
+                                    tunnel.value?['running'] == true ? 'stop' : 'start',
+                                  );
+                                  if (context.mounted) await refresh();
+                                } finally {
+                                  if (context.mounted) changing.value = false;
+                                }
+                              },
+                        icon: Icon(
+                          tunnel.value?['running'] == true
+                              ? Icons.stop_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 15.sp,
+                        ),
+                        label: Text(
+                          tunnel.value?['running'] == true ? '停止' : '启动',
+                          style: TextStyle(fontSize: 12.sp),
+                        ),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                SizedBox(height: 8.h),
+                Text(
+                  '1. 打开 panel.chmlfrp.net → 隧道管理 → 添加隧道',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                Text(
+                  '2. 类型 TCP，本地 IP 127.0.0.1，内网端口 8765',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                Text(
+                  '3. 生成配置文件，把内容粘到下面的模板里保存',
+                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
+                ),
+                SizedBox(height: 10.h),
+                _CodeBlock(code: _tunnelTemplate),
+                SizedBox(height: 10.h),
+                // frpc 二进制状态 + 一键下载
+                if (tunnel.value?['binaryInstalled'] == false)
+                  Container(
+                    margin: EdgeInsets.only(bottom: 10.h),
+                    padding: EdgeInsets.all(10.w),
+                    decoration: BoxDecoration(
+                      color: context.colorScheme.errorContainer.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10.r),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.warning_amber_rounded,
+                                size: 16.sp, color: context.colorScheme.error),
+                            SizedBox(width: 6.w),
+                            Expanded(
+                              child: Text(
+                                '缺少 frpc 二进制（内网穿透必需）',
+                                style: TextStyle(
+                                  fontSize: 12.sp,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 8.h),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              onPressed: downloading.value
+                                  ? null
+                                  : () => _downloadFrpc(context, refresh, downloading),
+                              icon: downloading.value
+                                  ? SizedBox(
+                                      width: 13.w,
+                                      height: 13.w,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: context.colorScheme.onPrimary,
+                                      ),
+                                    )
+                                  : Icon(Icons.download_rounded, size: 15.sp),
+                              label: Text(
+                                downloading.value ? '下载中…' : '下载 frpc',
+                                style: TextStyle(fontSize: 12.sp),
+                              ),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                            SizedBox(width: 8.w),
+                            Text(
+                              '约 6MB，来自本项目 Release',
+                              style: TextStyle(
+                                fontSize: 10.5.sp,
+                                color: context.theme.hintColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _importTunnelConfig(context, refresh),
+                      icon: Icon(Icons.file_upload_outlined, size: 15.sp),
+                      label: Text('导入配置', style: TextStyle(fontSize: 12.sp)),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _copyText(context, _tunnelTemplate, '模板已复制'),
+                      icon: Icon(Icons.copy_rounded, size: 15.sp),
+                      label: Text('模板', style: TextStyle(fontSize: 12.sp)),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        UrlHelper.openUrlInBrowser(
+                          url: 'https://panel.chmlfrp.net/tunnel/list',
+                        );
+                      },
+                      icon: Icon(Icons.open_in_new, size: 15.sp),
+                      label: Text('打开面板', style: TextStyle(fontSize: 12.sp)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 10.h),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: tunnel.value?['autoStart'] != false,
+                  onChanged: (v) async {
+                    await _tunnelCall({
+                      'action': 'setAutoStart',
+                      'enabled': v,
+                    });
+                    await refresh();
+                  },
+                  title: Text(
+                    '启动时自动连接',
+                    style: TextStyle(fontSize: 13.sp),
+                  ),
+                  subtitle: Text(
+                    '下次服务启动时生效，不会立即连接',
+                    style: TextStyle(fontSize: 11.sp),
+                  ),
+                ),
+                Text(
+                  '需要把 frpc 二进制推到 /data/local/tmp/jsx-frpc/frpc 并 chmod 755，'
+                  '然后才能启动。',
+                  style: TextStyle(
+                    fontSize: 11.sp,
+                    height: 1.5,
+                    color: context.theme.hintColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 14.h),
+          _SectionCard(
             title: '鉴权令牌',
-            subtitle: '可选。设置后所有请求必须带 __token 字段',
+            icon: Icons.lock_outline_rounded,
+            onExpansionChanged: (expanded) {
+              if (!expanded) showToken.value = false;
+            },
+            subtitle: readingToken.value ? '正在读取…'
+                : token.value == null ? '无法读取令牌，请检查权限'
+                : token.value!.isEmpty ? '未读到令牌，请勿开放公网访问' : '已读取令牌文件，服务状态待确认',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _StatusRow(
-                  ok: (token.value ?? '').isNotEmpty,
-                  text: (token.value ?? '').isEmpty ? '未启用（局域网内任何人可连）' : '已启用',
+                  ok: !readingToken.value && (token.value ?? '').isNotEmpty,
+                  text: readingToken.value ? '正在读取…' : token.value == null
+                      ? '无法读取令牌，请检查权限'
+                      : token.value!.isEmpty
+                          ? '未读到令牌，请勿开放公网访问'
+                          : '已读取令牌文件，服务重启后生效',
                 ),
                 SizedBox(height: 12.h),
                 if ((token.value ?? '').isNotEmpty)
@@ -156,14 +432,15 @@ class McpGuidePage extends HookConsumerWidget {
                             : Icons.visibility_rounded,
                         size: 18.sp,
                       ),
-                      onPressed: () => showToken.value = !showToken.value,
+                      tooltip: showToken.value ? '隐藏令牌' : '显示令牌',
+                      onPressed: readingToken.value ? null : () => showToken.value = !showToken.value,
                     ),
                   ),
                 SizedBox(height: 10.h),
                 Text(
                   '设置方式（需 root）：\n'
                   'echo 你的随机串 > $_tokenPath\n'
-                  '然后电脑端设置 JSX_TOKEN=同样的串',
+                  '修改后需重启服务。刷新只检查文件，不验证服务是否已启用鉴权。',
                   style: TextStyle(
                     fontSize: 12.sp,
                     height: 1.6,
@@ -171,15 +448,16 @@ class McpGuidePage extends HookConsumerWidget {
                   ),
                 ),
                 SizedBox(height: 10.h),
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: () async {
-                        final v = await _readToken();
+                      onPressed: readingToken.value ? null : () async {
+                        await readToken();
                         if (!context.mounted) return;
-                        token.value = v;
+                        final v = token.value;
                         ToastMessage.show(
-                          (v ?? '').isEmpty ? '当前未设置 token' : '已刷新',
+                          v == null ? '读取失败' : (v.isEmpty ? '未读到令牌' : '已刷新'),
                         );
                       },
                       icon: const Icon(Icons.refresh_rounded, size: 16),
@@ -187,12 +465,7 @@ class McpGuidePage extends HookConsumerWidget {
                     ),
                     SizedBox(width: 8.w),
                     TextButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(
-                          const ClipboardData(text: _tokenPath),
-                        );
-                        ToastMessage.show('路径已复制');
-                      },
+                      onPressed: () => _copyText(context, _tokenPath, '路径已复制'),
                       icon: const Icon(Icons.copy_rounded, size: 16),
                       label: const Text('复制路径'),
                     ),
@@ -204,6 +477,7 @@ class McpGuidePage extends HookConsumerWidget {
           SizedBox(height: 14.h),
           _SectionCard(
             title: '一键复制配置',
+            icon: Icons.content_copy_rounded,
             subtitle: 'HTTP 直连，客户端只填 URL，无需电脑端脚本',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -242,9 +516,24 @@ class McpGuidePage extends HookConsumerWidget {
                           ),
                         ),
                         FilledButton.tonalIcon(
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: v.json));
-                            ToastMessage.show('已复制 ${v.label} 配置');
+                          onPressed: scanning.value ? null : () async {
+                            if (v.sensitive) {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                builder: (dialog) => AlertDialog(
+                                  title: const Text('复制含令牌的配置？'),
+                                  content: const Text('明文令牌会进入系统剪贴板，可能同步到其他设备。'),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(dialog, false),
+                                        child: const Text('取消')),
+                                    FilledButton(onPressed: () => Navigator.pop(dialog, true),
+                                        child: const Text('仍然复制')),
+                                  ],
+                                ),
+                              );
+                              if (!context.mounted || confirm != true) return;
+                            }
+                            await _copyText(context, v.json, '配置已复制');
                           },
                           icon: Icon(Icons.copy_rounded, size: 15.sp),
                           label: Text('复制', style: TextStyle(fontSize: 12.sp)),
@@ -273,8 +562,8 @@ class McpGuidePage extends HookConsumerWidget {
                       SizedBox(width: 8.w),
                       Expanded(
                         child: Text(
-                          'HTTP 直连：客户端只填 url，电脑上不用装 node、'
-                          '不用跑脚本。换 IP 只改 JSON 里这一行。',
+                          'USB 转发需先执行 adb forward tcp:8765 tcp:8765。'
+                          '带鉴权的配置含明文令牌，请勿分享剪贴板内容。',
                           style: TextStyle(fontSize: 11.5.sp, height: 1.5),
                         ),
                       ),
@@ -288,258 +577,15 @@ class McpGuidePage extends HookConsumerWidget {
           ),
           SizedBox(height: 14.h),
           _SectionCard(
-            title: '内网穿透',
-            subtitle: '手机不在同一 WiFi 时，用公网地址连',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 真实状态：页面加载 / 点刷新时请求本机 8765 的 tunnel.status
-                _StatusRow(
-                  ok: tunnel.value?['connected'] == true,
-                  text: tunnel.value == null
-                      ? '读取中…'
-                      : (tunnel.value!['connected'] == true
-                          ? '已连接${_addrSuffix(tunnel.value!)}'
-                          : (tunnel.value!['running'] == true
-                              ? 'frpc 已启动，但隧道未建立'
-                              : (tunnel.value!['configSaved'] == true
-                                  ? '配置已保存，未启动'
-                                  : '未配置（局域网外无法连接）'))),
-                ),
-                SizedBox(height: 8.h),
-                Row(
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => _refreshTunnel(tunnel),
-                      icon: Icon(Icons.refresh_rounded, size: 15.sp),
-                      label: Text('刷新', style: TextStyle(fontSize: 12.sp)),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                    if (tunnel.value?['binaryInstalled'] == true) ...[
-                      SizedBox(width: 6.w),
-                      TextButton.icon(
-                        onPressed: () async {
-                          await _tunnelAction(
-                            tunnel.value?['running'] == true ? 'stop' : 'start',
-                          );
-                          _refreshTunnel(tunnel);
-                        },
-                        icon: Icon(
-                          tunnel.value?['running'] == true
-                              ? Icons.stop_rounded
-                              : Icons.play_arrow_rounded,
-                          size: 15.sp,
-                        ),
-                        label: Text(
-                          tunnel.value?['running'] == true ? '停止' : '启动',
-                          style: TextStyle(fontSize: 12.sp),
-                        ),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                SizedBox(height: 8.h),
-                Text(
-                  '1. 打开 panel.chmlfrp.net → 隧道管理 → 添加隧道',
-                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
-                ),
-                Text(
-                  '2. 类型 TCP，本地 IP 127.0.0.1，内网端口 8765',
-                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
-                ),
-                Text(
-                  '3. 生成配置文件，把内容粘到下面的模板里保存',
-                  style: TextStyle(fontSize: 12.5.sp, height: 1.6),
-                ),
-                SizedBox(height: 10.h),
-                _CodeBlock(code: _tunnelTemplate),
-                SizedBox(height: 10.h),
-                // frpc 二进制状态 + 一键下载
-                if (tunnel.value?['binaryInstalled'] != true)
-                  Container(
-                    margin: EdgeInsets.only(bottom: 10.h),
-                    padding: EdgeInsets.all(10.w),
-                    decoration: BoxDecoration(
-                      color: context.colorScheme.errorContainer.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(10.r),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(Icons.warning_amber_rounded,
-                                size: 16.sp, color: context.colorScheme.error),
-                            SizedBox(width: 6.w),
-                            Expanded(
-                              child: Text(
-                                '缺少 frpc 二进制（内网穿透必需）',
-                                style: TextStyle(
-                                  fontSize: 12.sp,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: 8.h),
-                        Row(
-                          children: [
-                            FilledButton.icon(
-                              onPressed: downloading.value
-                                  ? null
-                                  : () => _downloadFrpc(tunnel, downloading),
-                              icon: downloading.value
-                                  ? SizedBox(
-                                      width: 13.w,
-                                      height: 13.w,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: context.colorScheme.onPrimary,
-                                      ),
-                                    )
-                                  : Icon(Icons.download_rounded, size: 15.sp),
-                              label: Text(
-                                downloading.value ? '下载中…' : '下载 frpc',
-                                style: TextStyle(fontSize: 12.sp),
-                              ),
-                              style: FilledButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ),
-                            SizedBox(width: 8.w),
-                            Text(
-                              '约 6MB，来自本项目 Release',
-                              style: TextStyle(
-                                fontSize: 10.5.sp,
-                                color: context.theme.hintColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _importTunnelConfig(tunnel),
-                      icon: Icon(Icons.file_upload_outlined, size: 15.sp),
-                      label: Text('导入配置', style: TextStyle(fontSize: 12.sp)),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                    SizedBox(width: 8.w),
-                    FilledButton.tonalIcon(
-                      onPressed: () {
-                        Clipboard.setData(
-                          const ClipboardData(text: _tunnelTemplate),
-                        );
-                        ToastMessage.show('模板已复制');
-                      },
-                      icon: Icon(Icons.copy_rounded, size: 15.sp),
-                      label: Text('模板', style: TextStyle(fontSize: 12.sp)),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                    SizedBox(width: 8.w),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        UrlHelper.openUrlInBrowser(
-                          url: 'https://panel.chmlfrp.net/tunnel/list',
-                        );
-                      },
-                      icon: Icon(Icons.open_in_new, size: 15.sp),
-                      label: Text('打开面板', style: TextStyle(fontSize: 12.sp)),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: 10.h),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: tunnel.value?['autoStart'] != false,
-                  onChanged: (v) async {
-                    await _tunnelCall({
-                      'action': 'setAutoStart',
-                      'enabled': v,
-                    });
-                    await _refreshTunnel(tunnel);
-                    if (v) {
-                      await _tunnelCall({'action': 'start'});
-                      await _refreshTunnel(tunnel);
-                    }
-                  },
-                  title: Text(
-                    '启动时自动连接',
-                    style: TextStyle(fontSize: 13.sp),
-                  ),
-                  subtitle: Text(
-                    '打开 App 自动拉起 frpc，无需手动操作',
-                    style: TextStyle(fontSize: 11.sp),
-                  ),
-                ),
-                Text(
-                  '需要把 frpc 二进制推到 /data/local/tmp/jsx-frpc/frpc 并 chmod 755，'
-                  '然后才能启动。',
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    height: 1.5,
-                    color: context.theme.hintColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: 14.h),
-          _SectionCard(
             title: '可用工具',
+            icon: Icons.grid_view_rounded,
             subtitle: '共 ${_tools.length} 个',
-            child: Column(
-              children: [
-                for (final t in _tools)
-                  Padding(
-                    padding: EdgeInsets.symmetric(vertical: 5.h),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 176.w,
-                          child: Text(
-                            t.$1,
-                            style: TextStyle(
-                              fontSize: 12.sp,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w600,
-                              color: context.colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            t.$2,
-                            style: TextStyle(fontSize: 12.sp, height: 1.45),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+            child: const _ToolList(_tools),
           ),
           SizedBox(height: 14.h),
           _SectionCard(
             title: '协议方法',
+            icon: Icons.code_rounded,
             subtitle: 'PC 端直接发 JSON 也能用',
             child: _CodeBlock(
               code: '{"type":"request","id":"r1","version":"1.0",\n'
@@ -557,7 +603,7 @@ class McpGuidePage extends HookConsumerWidget {
     ('jsx_ping', '连通性检查，返回设备信息'),
     ('jsx_capabilities', 'xposed / root / shell 能力位'),
     ('jsx_api_manual', '读内置 JsXposedX API 手册（写脚本前必查）'),
-    ('jsx_projects', '已建项目列表'),
+    ('jsx_projects', '已添加的应用列表'),
     ('jsx_scripts', '脚本列表与启停状态'),
     ('jsx_script_read', '读脚本源码'),
     ('jsx_script_write', '写脚本（不启用）'),
@@ -573,6 +619,7 @@ class McpGuidePage extends HookConsumerWidget {
     ('jsx_apk_search', '按关键字搜类名'),
     ('jsx_smali', '取类的 Smali 字节码'),
     ('jsx_decompile', 'jadx 反编译成 Java'),
+    ('jsx_so_crash_report', '脱敏崩溃栈分析、核对 SO Build ID'),
     ('jsx_so_info', 'SO 的 ELF 头信息'),
     ('jsx_so_symbols', 'SO 导出/导入符号'),
     ('jsx_so_strings', 'SO 字符串提取'),
@@ -580,60 +627,33 @@ class McpGuidePage extends HookConsumerWidget {
     ('jsx_screenshot', '截屏（需 root）'),
     ('jsx_shell', 'root / shell 执行命令'),
     ('jsx_console', '控制台 logcat 采集控制'),
-    ('jsx_logs', '拉历史日志'),
-    ('jsx_events', '设备主动推送的事件'),
+    ('jsx_logs', '旧版日志（需旧会话 ID）'),
     ('jsx_scope', 'LSPosed 作用域增删查'),
     ('jsx_hook_status', '注入状态汇总'),
     ('jsx_mcp_config', '生成可粘贴的 MCP 客户端配置'),
     ('jsx_tunnel', '内网穿透：状态/模板/保存/启停'),
-    ('jsx_diagnose', '「为什么没注入」诊断'),
+    ('jsx_diagnose', '状态查询别名，同 jsx_hook_status'),
   ];
 
-  /// HTTP 模式的客户端配置：只有 url，没有 command/args
-  String _buildHttpConfigJson(
-    String url, {
-    String? comment,
-    String? tokenValue,
-  }) {
-    final sb = StringBuffer();
-    if (comment != null) sb.writeln('// $comment');
-    sb.writeln('{');
-    sb.writeln('  "mcpServers": {');
-    sb.writeln('    "jsxposedx": {');
-    sb.writeln('      "type": "streamable-http",');
-    sb.writeln('      "url": "$url"');
-    if (tokenValue != null && tokenValue.isNotEmpty) {
-      sb.writeln('      ,"headers": { "Authorization": "Bearer $tokenValue" }');
-    }
-    sb.writeln('    }');
-    sb.writeln('  }');
-    sb.write('}');
-    return sb.toString();
+  String _tunnelSummary(Map<String, dynamic>? state) {
+    if (state == null) return '读取中…';
+    if (state['error'] != null) return '状态读取失败，请刷新重试';
+    if (state['connected'] == true) return '日志显示隧道已建立${_addrSuffix(state)}';
+    if (state['running'] == true) return 'frpc 运行中，暂未确认隧道建立';
+    return state['configSaved'] == true ? '配置已保存，未启动' : '未配置';
   }
 
-  /// 生成可直接粘进 MCP 客户端的 JSON
-  String _buildConfigJson(
-    String url, {
-    String? comment,
-    String? tokenValue,
-  }) {
-    final sb = StringBuffer();
-    if (comment != null) sb.writeln('// $comment');
-    sb.writeln('{');
-    sb.writeln('  "mcpServers": {');
-    sb.writeln('    "jsxposedx": {');
-    sb.writeln('      "command": "node",');
-    sb.writeln('      "args": ["/path/to/jsxposedx-mcp/pc-bridge/mcp-server.mjs"],');
-    sb.writeln('      "env": {');
-    sb.writeln('        "JSX_WS_URL": "$url"');
-    if (tokenValue != null && tokenValue.isNotEmpty) {
-      sb.writeln('        ,"JSX_TOKEN": "$tokenValue"');
-    }
-    sb.writeln('      }');
-    sb.writeln('    }');
-    sb.writeln('  }');
-    sb.write('}');
-    return sb.toString();
+  String _buildHttpConfigJson(String url, {String? tokenValue}) {
+    return const JsonEncoder.withIndent('  ').convert({
+      'mcpServers': {
+        'jsxposedx': {
+          'type': 'streamable-http',
+          'url': url,
+          if (tokenValue != null && tokenValue.isNotEmpty)
+            'headers': {'Authorization': 'Bearer $tokenValue'},
+        },
+      },
+    });
   }
 
   /// frpc 配置模板（TOML，frp v0.52+；ChmlFrp 面板给的就是这个格式）
@@ -662,27 +682,22 @@ remotePort = 你的外网端口
 useEncryption = false
 useCompression = false""";
 
-  /// 直接请求本机 8765 的 /mcp 端点（HTTP 模式下 App 自己也是客户端）
-  static const _localMcpUrl = 'http://127.0.0.1:8765/mcp';
-
   /// 原生通道：直连 Kotlin，不走网络栈
   static const _tunnelChannel = MethodChannel('com.jsxposed.xmcp/tunnel');
 
-  Future<Map<String, dynamic>?> _fetchTunnel() => _tunnelCall({'action': 'status'});
-
-
-  Future<void> _refreshTunnel(ValueNotifier<Map<String, dynamic>?> state) async {
-    state.value = await _fetchTunnel();
-  }
-
   Future<void> _tunnelAction(String action) async {
-    await _tunnelCall({'action': action});
+    final response = await _tunnelCall({'action': action});
+    if (response == null || response['error'] != null ||
+        (action == 'start' && response['started'] == false)) {
+      ToastMessage.show('操作未成功，请检查配置和服务状态');
+    }
   }
 
 
   /// 下载 frpc 并安装到 /data/local/tmp/jsx-frpc/frpc
   Future<void> _downloadFrpc(
-    ValueNotifier<Map<String, dynamic>?> state,
+    BuildContext context,
+    Future<void> Function() refresh,
     ValueNotifier<bool> busy,
   ) async {
     if (busy.value) return;
@@ -700,16 +715,13 @@ useCompression = false""";
       }
       if (r['installed'] == true) {
         ToastMessage.show('frpc 已安装');
-        await _refreshTunnel(state);
-        // 装好就顺手启动
-        await _tunnelCall({'action': 'start'});
-        await _refreshTunnel(state);
+        await refresh();
       } else {
         final reason = r['reason'] ?? 'UNKNOWN';
         ToastMessage.show('安装失败：$reason');
       }
     } finally {
-      busy.value = false;
+      if (context.mounted) busy.value = false;
     }
   }
 
@@ -750,7 +762,8 @@ useCompression = false""";
 
   /// 导入配置：从剪贴板读，弹确认后写入
   Future<void> _importTunnelConfig(
-    ValueNotifier<Map<String, dynamic>?> state,
+    BuildContext context,
+    Future<void> Function() refresh,
   ) async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
@@ -767,9 +780,28 @@ useCompression = false""";
       return;
     }
 
+    if (!context.mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('导入隧道配置？'),
+        content: const Text('将覆盖已有配置。若开启自动连接，导入后可能立即启动隧道。请确认配置来源可信且服务已启用鉴权。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('确认导入'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
     final r = await _tunnelCall({'action': 'import', 'content': text});
-    if (r == null) {
-      ToastMessage.show('导入失败：服务未响应');
+    if (r == null || r['saved'] != true) {
+      ToastMessage.show('导入失败，请检查格式与写入权限');
       return;
     }
     final endpoint = r['endpoint'] as String?;
@@ -779,7 +811,7 @@ useCompression = false""";
           ? '已导入${started ? "并启动" : ""}：$endpoint'
           : '已导入配置',
     );
-    await _refreshTunnel(state);
+    await refresh();
   }
 
   static String _addrSuffix(Map<String, dynamic> t) {
@@ -792,6 +824,7 @@ useCompression = false""";
       final f = File(_tokenPath);
       if (!await f.exists()) return '';
       final p = await Process.run('su', ['-c', 'cat $_tokenPath']);
+      if (p.exitCode != 0) return null;
       final v = (p.stdout as String).trim();
       return v;
     } catch (_) {
@@ -802,7 +835,7 @@ useCompression = false""";
   /// 取所有非回环 IPv4，优先 192.168 / 10. / 172.
   /// 注意 NetworkInterface.list() 是异步的（返回 Future）。
   static Future<List<String>> _localIps() async {
-    final out = <String>[];
+    final addresses = <String>{};
     try {
       final nifs = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
@@ -811,60 +844,128 @@ useCompression = false""";
       for (final nif in nifs) {
         for (final a in nif.addresses) {
           if (a.isLoopback) continue;
-          out.add(a.address);
+          addresses.add(a.address);
         }
       }
     } catch (_) {}
     int rank(String ip) {
       if (ip.startsWith('192.168.')) return 0;
       if (ip.startsWith('10.')) return 1;
-      if (ip.startsWith('172.')) return 2;
+      if (ip.startsWith('172.')) {
+        final second = int.tryParse(ip.split('.')[1]) ?? 0;
+        if (second >= 16 && second <= 31) return 2;
+      }
       return 3;
     }
-    out.sort((a, b) => rank(a).compareTo(rank(b)));
+    final out = addresses.toList();
+    out.sort((a, b) {
+      final diff = rank(a).compareTo(rank(b));
+      return diff == 0 ? a.compareTo(b) : diff;
+    });
     return out;
+  }
+}
+
+class _ToolList extends HookWidget {
+  const _ToolList(this.tools);
+  final List<(String, String)> tools;
+
+  @override
+  Widget build(BuildContext context) {
+    final input = useTextEditingController();
+    final query = useState('');
+    final matches = tools.where((item) =>
+        item.$1.toLowerCase().contains(query.value) ||
+        item.$2.toLowerCase().contains(query.value)).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: input,
+          onChanged: (text) => query.value = text.trim().toLowerCase(),
+          decoration: InputDecoration(
+            labelText: '搜索工具名或说明',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: query.value.isEmpty ? null : IconButton(
+              tooltip: '清空搜索',
+              onPressed: () {
+                input.clear();
+                query.value = '';
+              },
+              icon: const Icon(Icons.close),
+            ),
+          ),
+        ),
+        if (matches.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text('没有匹配的工具，试试其他关键词。'),
+          ),
+        for (final item in matches)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(item.$1, style: const TextStyle(fontFamily: 'monospace', fontSize: 14)),
+            subtitle: Text(item.$2),
+            trailing: IconButton(
+              tooltip: '复制工具名',
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              onPressed: () => _copyText(context, item.$1, '工具名已复制'),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+Future<void> _copyText(BuildContext context, String text, String message) async {
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) ToastMessage.show(message);
+  } on PlatformException {
+    if (context.mounted) ToastMessage.show('复制失败，请检查剪贴板权限');
   }
 }
 
 class _SectionCard extends StatelessWidget {
   const _SectionCard({
     required this.title,
+    required this.icon,
+    this.open = false,
+    this.onExpansionChanged,
     this.subtitle,
     required this.child,
   });
 
   final String title;
+  final IconData icon;
+  final bool open;
+  final ValueChanged<bool>? onExpansionChanged;
   final String? subtitle;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(14.w),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+    return Material(
+      color: cs.surfaceContainerLowest,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: .55)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.w700),
-          ),
-          if (subtitle != null) ...[
-            SizedBox(height: 2.h),
-            Text(
-              subtitle!,
-              style: TextStyle(fontSize: 11.5.sp, color: context.theme.hintColor),
-            ),
-          ],
-          SizedBox(height: 12.h),
-          child,
-        ],
+      child: ExpansionTile(
+        key: PageStorageKey<String>('mcp/$title'),
+        initiallyExpanded: open,
+        onExpansionChanged: onExpansionChanged,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        leading: Icon(icon, color: context.isDark
+            ? const Color(0xFF84F4CF) : const Color(0xFF006B57)),
+        title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        subtitle: subtitle == null ? null : Text(subtitle!,
+            style: TextStyle(fontSize: 12, height: 1.5, color: cs.onSurfaceVariant)),
+        children: [child],
       ),
     );
   }
@@ -887,7 +988,9 @@ class _StatusRow extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         SizedBox(width: 8.w),
-        Text(text, style: TextStyle(fontSize: 12.5.sp, color: color)),
+        Expanded(
+          child: Text(text, style: TextStyle(fontSize: 12.5.sp, color: color)),
+        ),
       ],
     );
   }
@@ -912,30 +1015,28 @@ class _CopyRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: 74.w,
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 11.sp, color: context.theme.hintColor),
-            ),
-          ),
           Expanded(
-            child: SelectableText(
-              value,
-              style: TextStyle(
-                fontSize: 12.sp,
-                fontFamily: 'monospace',
-                height: 1.4,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                const SizedBox(height: 3),
+                SelectableText(value, style: const TextStyle(
+                    fontSize: 12, fontFamily: 'monospace', height: 1.4)),
+              ],
             ),
           ),
           trailing ??
               IconButton(
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.copy_rounded, size: 16.sp),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: value));
-                  ToastMessage.show('已复制');
+                tooltip: '复制 $label',
+                icon: const Icon(Icons.copy_rounded, size: 19),
+                onPressed: () async {
+                  try {
+                    await Clipboard.setData(ClipboardData(text: value));
+                    if (context.mounted) ToastMessage.show('已复制');
+                  } on PlatformException {
+                    if (context.mounted) ToastMessage.show('复制失败，请长按地址手动复制');
+                  }
                 },
               ),
         ],
@@ -976,9 +1077,11 @@ class _ConnVariant {
     required this.label,
     required this.url,
     required this.json,
+    this.sensitive = false,
   });
 
   final String label;
   final String url;
   final String json;
+  final bool sensitive;
 }

@@ -96,6 +96,7 @@ class DesktopBridgeForegroundService : Service() {
     }
 
     private fun startWebSocketServer() {
+        if (webSocketServer != null) return
         Log.d(TAG, "Starting WebSocket server")
         try {
             val server = NativeWebSocketServer(
@@ -105,8 +106,8 @@ class DesktopBridgeForegroundService : Service() {
                     handleBridgeRequest(request)
                 }
             )
-            webSocketServer = server
             server.startServer()
+            webSocketServer = server
             Log.i(TAG, "WebSocket server started on port 8765")
 
             // mDNS 广播：手机 IP 变了 PC 端也能靠服务名找到
@@ -192,9 +193,11 @@ class DesktopBridgeForegroundService : Service() {
 
                 "log.query" -> {
                     val lh = logHistory ?: return fail("INTERNAL_ERROR", "Log history not ready")
-                    success(lh.query(params))
+                    val page = lh.query(params)
+                    val error = page["error"] as? String
+                    if (error != null) fail("HISTORY_QUERY_FAILED", error) else success(page)
                 }
-                "log.delete_history" -> success(logHistory?.deleteHistory(params) ?: mapOf("deleted" to true))
+                "log.delete_history" -> fail("READ_ONLY", "Legacy history is read-only")
 
                 "shell.open" -> success(shellSession?.open(params?.get("useSu") as? Boolean ?: true) ?: mapOf("opened" to false))
                 "shell.write" -> success(shellSession?.write(requireString(params, "data")) ?: mapOf("written" to 0))

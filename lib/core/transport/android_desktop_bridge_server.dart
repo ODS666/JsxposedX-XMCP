@@ -52,7 +52,15 @@ class AndroidDesktopBridgeServer {
   final PiniaNative _piniaNative = PiniaNative();
   Map<String, dynamic>? _deviceInfo;
 
-  /// 当前已连接的 PC 客户端数量，供手机端界面展示电脑连接状态
+  // HTTP 活跃会话不能接收 WS 事件，不应影响控制台保活。
+  final activity = ValueNotifier<({int ws, int http})>((ws: 0, http: 0));
+
+  void updateActivity(int ws, int http) {
+    activity.value = (ws: ws, http: http);
+    clientCount.value = ws;
+  }
+
+  /// 仅供 WebSocket 事件和控制台生命周期使用。
   final ValueNotifier<int> clientCount = ValueNotifier<int>(0);
 
   /// 运行脚本要拉日志、建运行记录、必要时拉起重启应用，属于应用层职责。
@@ -71,7 +79,7 @@ class AndroidDesktopBridgeServer {
   bool get isRunning => _server != null;
   bool get hasClient => clientCount.value > 0;
 
-  void _syncClientCount() => clientCount.value = _clients.length;
+  void _syncClientCount() => updateActivity(_clients.length, activity.value.http);
 
   /// 主动向所有已连接的 PC 客户端推送事件帧（如控制台日志）
   void broadcast(String event, dynamic payload) {

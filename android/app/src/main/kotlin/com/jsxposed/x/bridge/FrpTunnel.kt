@@ -58,7 +58,7 @@ class FrpTunnel(private val context: Context) {
                 out.toString()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "su failed: $cmd", e)
+            Log.w(TAG, "su failed", e)
             ""
         }
     }
@@ -96,12 +96,18 @@ class FrpTunnel(private val context: Context) {
         )
         su("echo '$b64' | base64 -d > $tmp && mv $tmp $path && chmod 600 $path")
 
+        // A failed write must not remove the previous configuration.
+        val expected = content.replace("\r\n", "\n").trim()
+        if (expected.isEmpty() || su("cat $path 2>/dev/null").trim() != expected) {
+            return mapOf("saved" to false, "reason" to "WRITE_FAILED")
+        }
+
         // 另一种格式的残留文件清掉，避免 frpc 读错
         if (isToml) su("rm -f $INI_PATH") else su("rm -f $TOML_PATH")
 
         val back = readConfig()
         return mapOf(
-            "saved" to back.isNotBlank(),
+            "saved" to (back == expected),
             "format" to if (isToml) "toml" else "ini",
             "path" to path,
             "bytes" to back.length,
@@ -235,14 +241,14 @@ class FrpTunnel(private val context: Context) {
 
     fun status(): Map<String, Any?> {
         val cfg = configPath()
-        val content = if (cfg != null) readConfig() else ""
+        val content = if (cfg != null) su("cat $cfg 2>/dev/null").trim() else ""
+        val endpoint = parseEndpoint(content)
         val log = tailLog(60)
         val running = isRunning()
 
         // frpc 成功的标志
         val connected = running && (
             log.contains("start proxy success", true) ||
-                log.contains("login to server success", true) ||
                 log.contains("隧道启动成功", true)
             )
 
@@ -258,9 +264,9 @@ class FrpTunnel(private val context: Context) {
             },
             "running" to running,
             "connected" to connected,
-            "endpoint" to parseEndpoint(content),
+            "endpoint" to endpoint,
             "autoStart" to isAutoStart(),
-            "addresses" to listOfNotNull(parseEndpoint(content)),
+            "addresses" to listOfNotNull(endpoint),
             "binaryPath" to binaryPath(),
             "logTail" to log.takeLast(2000),
         )

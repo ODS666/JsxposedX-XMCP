@@ -46,7 +46,9 @@ class ActivationCard extends StatelessWidget {
       final status =
           statusText ??
           (isActivated ? context.l10n.activated : context.l10n.notActivated);
-      final subtitleText = subTitle == null ? status : '$status ($subTitle)';
+      final subtitleText = statusText != null && subTitle != null
+          ? subTitle!
+          : (subTitle == null ? status : '$status ($subTitle)');
       final icon = statusIcon ?? _statusIcon();
 
       return Container(

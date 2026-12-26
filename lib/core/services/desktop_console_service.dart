@@ -22,6 +22,12 @@ class DesktopConsoleService implements DesktopConsoleHost {
 
   final ProviderContainer _container;
 
+  void dispose() {
+    AndroidDesktopBridgeServer.instance.clientCount.removeListener(
+      _onClientCountChanged,
+    );
+  }
+
   @override
   Future<Map<String, dynamic>> getState() async => _withConsole((c) async {
     return {

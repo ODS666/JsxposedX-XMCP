@@ -35,6 +35,11 @@ class MainActivity : FlutterActivity() {
         Log.d(TAG, "NativeProvider registered")
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        DesktopConnectionReporter.detach(flutterEngine.dartExecutor.binaryMessenger)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "MainActivity.onCreate")
@@ -53,6 +58,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        DesktopConnectionReporter.onResume()
         Log.d(TAG, "MainActivity.onResume")
         LSPosed.initService(applicationContext)
         scheduleOneTimeLsposedCheck()

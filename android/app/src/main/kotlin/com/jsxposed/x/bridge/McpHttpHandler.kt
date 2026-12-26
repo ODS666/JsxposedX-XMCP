@@ -29,6 +29,7 @@ class McpHttpHandler(
     private val requestHandler: (Map<String, Any?>) -> Map<String, Any?>,
     private val deviceInfo: Map<String, Any>,
     private val token: String,
+    private val activity: HttpActivity,
 ) {
     companion object {
         private const val TAG = "McpHttp"
@@ -48,6 +49,13 @@ class McpHttpHandler(
                 NanoHTTPD.Method.OPTIONS -> cors(NanoHTTPD.Response.Status.OK, "")
                 NanoHTTPD.Method.GET -> handleGet(session)
                 NanoHTTPD.Method.POST -> handlePost(session)
+                NanoHTTPD.Method.DELETE -> {
+                    if (!authorized(session)) return unauthorized()
+                    val id = session.headers["mcp-session-id"]
+                    if (id.isNullOrBlank()) return cors(NanoHTTPD.Response.Status.BAD_REQUEST, "")
+                    activity.end(id)
+                    cors(NanoHTTPD.Response.Status.OK, "")
+                }
                 else -> jsonRpcError(null, -32600, "Method not allowed")
             }
         } catch (e: Exception) {
@@ -78,7 +86,9 @@ class McpHttpHandler(
     // ---------------- POST：JSON-RPC ----------------
 
     private fun handlePost(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (!authorized(session)) return unauthorized()
+        // Rejected POST bodies are unread. Do not let the next keep-alive
+        // request parse those bytes as its HTTP request line.
+        if (!authorized(session)) return unauthorized().apply { closeConnection(true) }
 
         // 读 body
         val body = HashMap<String, String>()
@@ -102,9 +112,18 @@ class McpHttpHandler(
         val method = req.get("method")?.asString
             ?: return jsonRpcError(id, -32600, "缺少 method")
 
+        fun record(): String? {
+            val agent = session.headers["user-agent"].orEmpty().take(128)
+            return activity.touch(
+                method == "initialize", session.headers["mcp-session-id"],
+                "${session.remoteIpAddress}|$agent",
+            )
+        }
+
         // 通知类（无 id）不回包
         if (id == null || id.isJsonNull) {
             if (method == "notifications/initialized" || method.startsWith("notifications/")) {
+                if (method == "notifications/initialized") record()
                 return cors(NanoHTTPD.Response.Status.ACCEPTED, "")
             }
         }
@@ -139,14 +158,32 @@ class McpHttpHandler(
             add("id", id)
             add("result", gson.toJsonTree(result))
         }
-        return cors(NanoHTTPD.Response.Status.OK, gson.toJson(resp), "application/json")
+        val response = cors(NanoHTTPD.Response.Status.OK, gson.toJson(resp), "application/json")
+        record()?.let { response.addHeader("Mcp-Session-Id", it) }
+        return response
     }
 
     private fun callTool(params: Map<String, Any?>?): Map<String, Any?> {
         val name = params?.get("name") as? String
-            ?: return toolError("缺少工具名")
+            ?: return toolError("缺少工具名", "INVALID_ARGUMENTS")
+        if (params.containsKey("arguments") && params["arguments"] !is Map<*, *>) {
+            return toolError("arguments 必须是对象", "INVALID_ARGUMENTS")
+        }
         @Suppress("UNCHECKED_CAST")
         val args = (params["arguments"] as? Map<String, Any?>) ?: emptyMap()
+
+        McpToolSchemas.argumentError(name, args)?.let {
+            return toolError(it, "INVALID_ARGUMENTS")
+        }
+
+        // Local-only text processing: never forward crash contents to the device command bus.
+        if (name == "jsx_so_crash_report") {
+            return try {
+                toolOk(gson.toJson(NativeCrashReport.summarize(args)))
+            } catch (e: IllegalArgumentException) {
+                toolError(e.message ?: "无效崩溃栈", "INVALID_ARGUMENTS")
+            }
+        }
 
         // 带 action 语义的工具需要按参数决定具体协议方法
         val method = when (name) {
@@ -180,7 +217,7 @@ class McpHttpHandler(
             }
             "jsx_diagnose" -> "hook.status"
             else -> McpToolSchemas.methodOf(name)
-        } ?: return toolError("未知工具: $name")
+        } ?: return toolError("未知工具，请刷新 tools/list", "UNKNOWN_TOOL")
 
         return try {
             val r = requestHandler(mapOf("method" to method, "params" to args))
@@ -194,6 +231,7 @@ class McpHttpHandler(
                     (err?.get("errorMessage") as? String)
                         ?: (err?.get("message") as? String)
                         ?: "设备返回失败",
+                    (err?.get("errorCode") as? String) ?: "DEVICE_ERROR",
                 )
             }
         } catch (e: Exception) {
@@ -206,8 +244,8 @@ class McpHttpHandler(
         "isError" to false,
     )
 
-    private fun toolError(msg: String) = mapOf(
-        "content" to listOf(mapOf("type" to "text", "text" to "执行失败: $msg")),
+    private fun toolError(msg: String, code: String = "INTERNAL_ERROR") = mapOf(
+        "content" to listOf(mapOf("type" to "text", "text" to "[$code] 执行失败: $msg")),
         "isError" to true,
     )
 
@@ -245,8 +283,9 @@ class McpHttpHandler(
     ): NanoHTTPD.Response {
         val r = NanoHTTPD.newFixedLengthResponse(status, mime, body)
         r.addHeader("Access-Control-Allow-Origin", "*")
-        r.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        r.addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept")
+        r.addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        r.addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id")
+        r.addHeader("Access-Control-Expose-Headers", "Mcp-Session-Id")
         r.addHeader("Access-Control-Max-Age", "86400")
         return r
     }

@@ -47,7 +47,9 @@ class TunnelChannel(private val activity: Activity) {
                                 mapOf("saved" to false, "reason" to "EMPTY")
                             } else {
                                 val saved = frp.saveConfig(content)
-                                val started = if (frp.isAutoStart()) frp.start() else emptyMap<String, Any?>()
+                                val started = if (saved["saved"] == true && frp.isAutoStart()) {
+                                    frp.start()
+                                } else emptyMap<String, Any?>()
                                 saved + mapOf("startResult" to started)
                             }
                         }
